@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <title>Microphone access</title>
+ <link rel="stylesheet" href="voice.css">
+</head>
+<body>
+ <main>
+  <h1>Allow microphone access</h1>
+  <p>Voice sends your microphone audio to Gemini so your companion can reply.</p>
+  <p>Choose <strong>Allow while visiting the site</strong> or <strong>Always allow</strong> when your browser asks. That saves access for this extension in this browser profile.</p>
+  <button id="allow" type="button">Allow microphone</button>
+  <button id="cancel" type="button">Cancel</button>
+  <p id="status" role="status"></p>
+ </main>
+ <script src="voice-permission.js"></script>
+</body>
+</html>

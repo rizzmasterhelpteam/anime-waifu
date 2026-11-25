@@ -1,0 +1,127 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Voice Action Review Capture</title>
+  <style>
+    body { margin: 0; background: #22232a; color: #eee; font-family: sans-serif; overflow: hidden; }
+    #stage { width: 600px; height: 800px; display: block; margin: 0 auto; }
+    #stage2d { width: 460px; height: 600px; display: none; margin: 0 auto; }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="600" height="800"></canvas>
+  <canvas id="stage2d" width="460" height="600"></canvas>
+  <script>window.chrome = { runtime: { getURL: p => '/' + p }, storage: { local: { get: async () => ({ settings: {} }) } } };</script>
+  <script src="/vendor/vrm-bundle.js"></script>
+  <script src="/shared/defaults.js"></script>
+  <script src="/shared/voice-action-catalog.js"></script>
+  <script src="/shared/dance-player.js"></script>
+  <script src="/shared/garden-sequence.js"></script>
+  <script src="/content/secondary-motion.js"></script>
+  <script src="/content/authored-motion.js"></script>
+  <script src="/content/vrm-animator.js"></script>
+  <script src="/content/animator.js"></script>
+  <script>
+    (async () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const mode = params.get('mode') || '3d';
+        const modelKey = params.get('model') || 'seraphina';
+        const view = params.get('view') || 'front';
+        const action = params.get('action') || 'idle';
+        const expr = params.get('expr') || null;
+        const time = parseFloat(params.get('time') || '0.5');
+        const mouthOpen = parseFloat(params.get('mouth') || '0.0');
+
+        if (mode === '2d') {
+          const canvas = document.getElementById('stage2d');
+          canvas.style.display = 'block';
+          document.getElementById('stage').style.display = 'none';
+
+          const anim = new WaifuMeshAnimator(canvas, { modelKey, height: 600 });
+          await anim.preloadAll();
+          anim.stopLoop();
+
+          if (expr) anim.setExpression(expr, 1.0);
+          if (mouthOpen > 0) anim.setMouthOpen(mouthOpen);
+          if (action && action !== 'idle') {
+            anim.playVoiceAction(action, { duration: 5.0 });
+            if (anim.voiceAction) { anim.voiceAction.start = 0; anim.voiceAction.until = 5000; }
+          } else {
+            anim.setPose('idle', false);
+          }
+
+          anim.renderFrame(time * 1000);
+          window.__captureReady = true;
+          return;
+        }
+
+        const canvas = document.getElementById('stage');
+        const a = new WaifuVrmAnimator(canvas, { modelKey, height: 750, depth25D: false });
+        a.fetchModelBuffer = async () => ({
+          buffer: await (await fetch('/assets/models/' + (modelKey === 'gothic_red' ? 'companion_alt' : 'seraphina') + '.vrm')).arrayBuffer(),
+          source: 'bundled',
+          name: modelKey + '.vrm'
+        });
+
+        const ok = await a.preloadAll();
+        if (!ok) throw new Error("Failed to preload " + modelKey);
+        a.stopLoop();
+
+        if (a.authoredMotion) {
+          await a.authoredMotion.loadVoiceActions();
+        }
+
+        a.behavior = null;
+        a.setWalking(false);
+        a.setPose('idle', false);
+        a.poseEnteredAt = 0;
+        a.lastFrameTime = 0;
+
+        if (expr) {
+          a.setExpression(expr, 1.0);
+        }
+        if (mouthOpen > 0) {
+          a.setMouthOpen(mouthOpen);
+        }
+
+        if (action && action !== 'idle') {
+          a.playVoiceAction(action, { duration: 8.0 });
+          if (a.voiceAction) { a.voiceAction.start = 0; a.voiceAction.until = 8000; }
+        }
+
+        if (view === 'face') {
+          a.orbitPitch = a.targetOrbitPitch = 0.02;
+          a.orbitYaw = a.targetOrbitYaw = 0;
+          a.zoomLevel = a.targetZoomLevel = 2.45;
+          a.zoomPanY = a.targetZoomPanY = 0.88;
+        } else if (view === 'side') {
+          a.orbitPitch = a.targetOrbitPitch = 0;
+          a.orbitYaw = a.targetOrbitYaw = Math.PI / 2;
+          a.zoomLevel = a.targetZoomLevel = 1.0;
+          a.zoomPanY = a.targetZoomPanY = 0.48;
+        } else {
+          a.orbitPitch = a.targetOrbitPitch = 0;
+          a.orbitYaw = a.targetOrbitYaw = 0;
+          a.zoomLevel = a.targetZoomLevel = 1.0;
+          a.zoomPanY = a.targetZoomPanY = 0.48;
+        }
+
+        // Advance frames to target timestamp
+        const frames = Math.max(1, Math.round(time * 60));
+        for (let i = 0; i <= frames; i++) {
+          const now = (i / 60) * 1000;
+          a.renderFrame(now);
+        }
+
+        window.__captureReady = true;
+      } catch (err) {
+        window.__captureError = err.message;
+        console.error(err);
+      }
+    })();
+  </script>
+</body>
+</html>
+

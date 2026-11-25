@@ -1,15 +1,15 @@
 {
   "manifest_version": 3,
-  "name": "Seraphina â€” Anime Waifu Companion",
-  "version": "1.10.1",
-  "description": "Animated 2D and 3D companions with natural movement, distinct character designs, tab alerts and a focus timer.",
+  "name": "Seraphina — Anime Waifu Companion",
+  "version": "1.10.2",
+  "description": "Animated 2D companions with natural movement, distinct character designs, tab alerts and a focus timer.",
   "icons": {
     "16": "assets/icons/icon16.png",
     "48": "assets/icons/icon48.png",
     "128": "assets/icons/icon128.png"
   },
   "action": {
-    "default_title": "Seraphina â€” Anime Waifu Companion",
+    "default_title": "Seraphina — Anime Waifu Companion",
     "default_popup": "popup/popup.html",
     "default_icon": {
       "16": "assets/icons/icon16.png",
@@ -22,7 +22,8 @@
     "alarms",
     "activeTab",
     "scripting",
-    "identity"
+    "identity",
+    "offscreen"
   ],
   "background": {
     "service_worker": "background.js"
@@ -46,11 +47,10 @@
       "resources": [
         "assets/sprites/*.png",
         "assets/sprites/crimson/*.png",
+        "assets/sprites/demon-queen/*.png",
         "assets/icons/*.png",
-        "assets/models/*.glb",
-        "assets/models/*.vrm",
-        "assets/previews/*-dashboard.png",
-        "assets/animations/*"
+        "assets/animations/*/dance.json",
+        "assets/animations/*/dance-*.webp"
       ],
       "matches": [
         "<all_urls>"

@@ -1,0 +1,52 @@
+{
+  "type": "visual animation references, not runtime assets",
+  "tool": "built-in image_gen",
+  "sheetCount": 6,
+  "files": [
+    {
+      "file": "seraphina-emotions.png",
+      "width": 1254,
+      "height": 1254,
+      "bytes": 2224790,
+      "sha256": "c7d3e5525f466e9a9c7da653b02bad6645182c78d33635baacc66644dbf4308c"
+    },
+    {
+      "file": "seraphina-gestures.png",
+      "width": 1448,
+      "height": 1086,
+      "bytes": 1538789,
+      "sha256": "e53d78cb84919f90c25ba182b6fa70c8588a549738717bbea6fbb3e9c4a84d80"
+    },
+    {
+      "file": "seraphina-movement-sequences.png",
+      "width": 1536,
+      "height": 1024,
+      "bytes": 1753712,
+      "sha256": "f052f2086071937bceca4c2498e4e8c245e055d1ab878acd43c989976a8948ae"
+    },
+    {
+      "file": "crimson-emotions.png",
+      "width": 1254,
+      "height": 1254,
+      "bytes": 2283524,
+      "sha256": "f7b7f894c64e890ccb8a1142d7c6a76f249991a19ca3cd5f9012796e8a71d375"
+    },
+    {
+      "file": "crimson-gestures.png",
+      "width": 1448,
+      "height": 1086,
+      "bytes": 1603348,
+      "sha256": "651f6f9b5b458a360685afb63765b936b668348f4830c7eb87b669b00f079b81"
+    },
+    {
+      "file": "crimson-movement-sequences.png",
+      "width": 1536,
+      "height": 1024,
+      "bytes": 1807479,
+      "sha256": "db254bdff690787cefece0cbb30e4acbd63fba174c092e955b0fbfbe5bc0e1a8"
+    }
+  ],
+  "textOnlyActions": [
+    "twerk"
+  ]
+}

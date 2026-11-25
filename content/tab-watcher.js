@@ -4,6 +4,8 @@
   window.__waifuTabWatcher = true;
   const { DEFAULT_SETTINGS } = window.WAIFU_SHARED;
   let settings = DEFAULT_SETTINGS;
+  let watched = false;
+  let watchRevision = 0;
   function readSettings(raw = {}) {
     settings = { ...DEFAULT_SETTINGS, ...raw, tabAlerts: {
       ...DEFAULT_SETTINGS.tabAlerts, ...(raw.tabAlerts || {}),
@@ -42,7 +44,7 @@
   }
 
   function syncTabWatcher() {
-    if (settings.enabled === false || settings.tabAlerts?.enabled === false) {
+    if (!watched || settings.enabled === false || settings.tabAlerts?.enabled === false) {
       stopTabWatcher(true);
       return;
     }
@@ -50,15 +52,8 @@
     const parseTitleFn = window.WAIFU_SHARED?.parseTitleUnreadCount;
     if (typeof matchFn !== "function" || typeof parseTitleFn !== "function") return;
 
-    const app = matchFn(window.location.hostname, settings.tabAlerts?.customDomains);
-    if (!app) {
-      stopTabWatcher(true);
-      return;
-    }
-    if (!app.isCustom && settings.tabAlerts?.apps?.[app.id] === false) {
-      stopTabWatcher(true);
-      return;
-    }
+    const host = window.location.hostname;
+    const app = matchFn(host) || { id: `custom:${host}`, label: host, mode: "title_count" };
 
     const nextKey = `${app.id}:${app.mode}`;
     if (tabWatchKey === nextKey) return;
@@ -129,6 +124,17 @@
     if (area === "local" && changes.settings) readSettings(changes.settings.newValue);
   });
   chrome.storage.local.get("settings").then(data => readSettings(data.settings)).catch(() => {});
+  chrome.runtime.onMessage.addListener(msg => {
+    if (msg?.type !== "WATCHED_TAB_CHANGED") return;
+    watchRevision++;
+    watched = msg.watched === true;
+    syncTabWatcher();
+  });
+  chrome.runtime.sendMessage({ type: "IS_TAB_WATCHED" }).then(result => {
+    if (watchRevision) return;
+    watched = result?.watched === true;
+    syncTabWatcher();
+  }).catch(() => {});
   // Title may not exist at document_start; attach its observer once parsing finishes.
   document.addEventListener("DOMContentLoaded", () => {
     if (titlePollTimer) { stopTabWatcher(false); syncTabWatcher(); }

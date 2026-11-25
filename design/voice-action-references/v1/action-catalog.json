@@ -1,0 +1,313 @@
+{
+  "referencePackVersion": 1,
+  "voiceOnly": true,
+  "note": "Design/behavior specification, not a declaration that the runtime implements these actions. Existing application assets and behavior remain unchanged.",
+  "actions": [
+    {
+      "id": "neutral",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "smile",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "blush",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "shy",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "smirk",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "laugh",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "surprised",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "confused",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "thinking",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "mad",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6,
+      "sheetLabel": "mock_mad"
+    },
+    {
+      "id": "pout",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "ignore",
+      "kind": "reaction",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 3,
+      "maxDurationSeconds": 6,
+      "keepsListening": true,
+      "cancelOnUserSpeech": true
+    },
+    {
+      "id": "eye_roll",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "wink",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "embarrassed",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "proud",
+      "kind": "expression",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "defaultDurationSeconds": 2.5,
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "nod",
+      "kind": "gesture",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "maxDurationSeconds": 5
+    },
+    {
+      "id": "head_shake",
+      "kind": "gesture",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "maxDurationSeconds": 5
+    },
+    {
+      "id": "wave",
+      "kind": "gesture",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "maxDurationSeconds": 5
+    },
+    {
+      "id": "fold_arms",
+      "kind": "gesture",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "maxDurationSeconds": 5
+    },
+    {
+      "id": "turn_away",
+      "kind": "gesture",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "maxDurationSeconds": 5
+    },
+    {
+      "id": "look_back",
+      "kind": "gesture",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "maxDurationSeconds": 5
+    },
+    {
+      "id": "point",
+      "kind": "gesture",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "maxDurationSeconds": 5
+    },
+    {
+      "id": "victory",
+      "kind": "gesture",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "maxDurationSeconds": 5
+    },
+    {
+      "id": "present",
+      "kind": "gesture",
+      "triggers": [
+        "contextual",
+        "explicit"
+      ],
+      "maxDurationSeconds": 5
+    },
+    {
+      "id": "bow",
+      "kind": "gesture",
+      "triggers": [
+        "explicit"
+      ],
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "stretch",
+      "kind": "gesture",
+      "triggers": [
+        "explicit"
+      ],
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "heart_pose",
+      "kind": "gesture",
+      "triggers": [
+        "explicit"
+      ],
+      "maxDurationSeconds": 6
+    },
+    {
+      "id": "jump",
+      "kind": "physical",
+      "triggers": [
+        "explicit"
+      ],
+      "maxRepetitions": 2,
+      "maxDurationSeconds": 12,
+      "requiresAuthoredEntryExit": true
+    },
+    {
+      "id": "pushup",
+      "kind": "physical",
+      "triggers": [
+        "explicit"
+      ],
+      "maxRepetitions": 3,
+      "maxDurationSeconds": 12,
+      "requiresAuthoredEntryExit": true
+    },
+    {
+      "id": "twerk",
+      "kind": "physical",
+      "triggers": [
+        "explicit"
+      ],
+      "maxRepetitions": 3,
+      "maxDurationSeconds": 12,
+      "requiresAuthoredEntryExit": true,
+      "visualReferenceStatus": "text-only; storyboard generation was rejected"
+    }
+  ],
+  "layerRules": {
+    "facialLayer": 1,
+    "majorBodyActionsAtOnce": 1,
+    "preserveVoiceLipSync": true,
+    "cancelOnStop": true,
+    "restorePreviousMode": true
+  }
+}

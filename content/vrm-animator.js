@@ -75,7 +75,7 @@
   class WaifuVrmAnimator {
     constructor(canvas, options = {}) {
       this.canvas = canvas;
-      this.modelKey = options.modelKey || "seraphina";
+      this.modelKey = (options.modelKey === "crimson" || options.modelKey === "gothic_red") ? "gothic_red" : (options.modelKey || "seraphina");
       this.modelSource = options.modelSource || "auto";
       this.displayHeight = options.height || 175;
       this.aspect = MODEL_CANVAS_ASPECT;
@@ -155,6 +155,10 @@
       this.apiExpression = null;
       this.apiExpressionWeight = 0;
       this.mouthOpenWeight = 0;
+      this.blushWeight = 0;
+      this.blushGroup = null;
+      this.blushMaterial = null;
+      this.voiceAction = null;
 
       // Procedural spring physics state (for non-VRM starter GLB & subtle velocity impulse)
       this.hairVelZ = 0;
@@ -322,7 +326,7 @@
     _disposeCurrentModel() {
       this.authoredMotion?.dispose();this.authoredMotion=null;
       for(const skeleton of this.motionDressSkeletons||[])skeleton.dispose();this.motionDressSkeletons=[];
-      this.dancePlayer?.release();this.behavior=null;
+      this.dancePlayer?.release();this.behavior=null;this.voiceAction=null;
       this._poseHistory=null;this._supportRest=null;this._poseRootPosition=null;
       if(this._lookAtTargetObj){this.scene.remove(this._lookAtTargetObj);this._lookAtTargetObj=null;}
       if(this.garden3D){
@@ -331,6 +335,11 @@
         this.garden3D.group.traverse(n=>{if(n.geometry)geometries.add(n.geometry);if(n.material)materials.add(n.material);});
         for(const g of geometries)g.dispose();for(const m of materials)m.dispose();
         this.garden3D=null;
+      }
+      if(this.blushGroup){
+        if(this.blushGroup.parent)this.blushGroup.parent.remove(this.blushGroup);
+        this.blushGroup.traverse(n=>{if(n.geometry)n.geometry.dispose();if(n.material){if(n.material.map)n.material.map.dispose();n.material.dispose();}});
+        this.blushGroup=null;this.blushMaterial=null;
       }
       this.secondaryMotion?.dispose();
       this.secondaryMotion = null;
@@ -402,6 +411,10 @@
       this.isVrmModel = Boolean(vrm);
       this.isChibiRig = gltf.asset?.extras?.characterStyle === "chibi-reference";
       this.vrm = vrm;
+      const designB=gltf.parser?.json?.asset?.extras?.crimsonDesignB;
+      this.designBExpressions=designB?.expressions||null;
+      this.designBFootSoles=designB?.soleOffsets||null;
+      this.detailedCrimson=this.modelKey==="gothic_red"&&designB?.version===2;
       this.modelInfo = modelMeta || { source: "starter", name: "model.glb" };
 
       if (vrm) {
@@ -450,6 +463,7 @@
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
         for (const mat of mats) {
           if (!mat) continue;
+          if(designB&&mat.transparent)mat.forceSinglePass=true;
           for (const val of Object.values(mat)) {
             if (val && val.isTexture) {
               val.anisotropy = Math.max(val.anisotropy || 1, maxAniso);
@@ -638,10 +652,127 @@
     setExpression(name, weight = 1.0) {
       this.apiExpression = name || null;
       this.apiExpressionWeight = clamp(Number(weight) || 0, 0, 1);
+      if (["blush", "shy", "embarrassed"].includes(this.apiExpression)) {
+        this.setBlush(this.apiExpressionWeight * (this.apiExpression === "blush" ? 1.0 : this.apiExpression === "embarrassed" ? 0.95 : 0.65));
+      } else {
+        this.setBlush(0);
+      }
     }
 
     setMouthOpen(weight = 0) {
       this.mouthOpenWeight = clamp(Number(weight) || 0, 0, 1);
+    }
+
+    _initBlush() {
+      if (this.blushGroup) return;
+      const head = this.boneMap.get("head")?.node;
+      if (!head) return;
+      const group = new THREE.Group();
+      group.name = "Facial_Blush";
+      const crimson = this.modelKey === "gothic_red" || this.modelKey === "crimson";
+      const cx = crimson ? 0.029 : 0.038;
+      const cy = crimson ? 0.051 : 0.048;
+      const cz = crimson ? 0.056 : 0.059;
+      const radius = crimson ? 0.014 : 0.016;
+
+      let texture;
+      if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        const canvas = document.createElement("canvas");
+        canvas.width = 64; canvas.height = 64;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+          const color = crimson ? "rgba(225, 45, 75," : "rgba(235, 70, 110,";
+          grad.addColorStop(0, color + " 0.85)");
+          grad.addColorStop(0.5, color + " 0.45)");
+          grad.addColorStop(1, color + " 0)");
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, 64, 64);
+          texture = new THREE.CanvasTexture(canvas);
+        }
+      }
+      if (!texture) {
+        const data = new Uint8Array(16 * 16 * 4);
+        for (let y = 0; y < 16; y++) {
+          for (let x = 0; x < 16; x++) {
+            const idx = (y * 16 + x) * 4;
+            const dist = Math.hypot(x - 7.5, y - 7.5) / 7.5;
+            const alpha = Math.max(0, 1 - dist);
+            data[idx] = crimson ? 225 : 235;
+            data[idx + 1] = crimson ? 45 : 70;
+            data[idx + 2] = crimson ? 75 : 110;
+            data[idx + 3] = Math.round(alpha * 215);
+          }
+        }
+        texture = new THREE.DataTexture(data, 16, 16, THREE.RGBAFormat);
+        texture.needsUpdate = true;
+      }
+
+      const mat = new THREE.MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        depthTest: true,
+        side: THREE.DoubleSide
+      });
+      this.blushMaterial = mat;
+      mat.forceSinglePass = true;
+
+      const geom = new THREE.PlaneGeometry(radius * 2, radius * 1.6);
+      const leftMesh = new THREE.Mesh(geom, mat);
+      leftMesh.position.set(cx, cy, cz);
+      leftMesh.rotation.y = 0.25;
+      group.add(leftMesh);
+
+      const rightMesh = new THREE.Mesh(geom, mat);
+      rightMesh.position.set(-cx, cy, cz);
+      rightMesh.rotation.y = -0.25;
+      group.add(rightMesh);
+
+      group.visible = false;
+      head.add(group);
+      this.blushGroup = group;
+    }
+
+    setBlush(weight = 0) {
+      if (!this.blushGroup) this._initBlush();
+      this.blushWeight = clamp(Number(weight) || 0, 0, 1);
+      if (this.blushMaterial) {
+        this.blushMaterial.opacity = this.blushWeight * 0.85;
+      }
+      if (this.blushGroup) {
+        this.blushGroup.visible = this.blushWeight > 0.01;
+      }
+    }
+
+    playVoiceAction(actionId, options = {}) {
+      if (!this.authoredMotion) return false;
+      const clipAction = this.authoredMotion.actions.get(actionId);
+      if (!clipAction) {
+        // Preload, but never queue a request that could outlive cancellation/model changes.
+        this.authoredMotion.loadVoiceActions?.().catch(() => {});
+        return false;
+      }
+      const dur = clipAction.getClip().duration;
+      const reps = Math.max(1, Math.min(3, Math.floor(12 / dur) || 1, Math.floor(Number(options.repetitions) || 1)));
+      // Complete authored entry and recovery, even when the catalog estimate is shorter.
+      const totalDur = dur * reps * 1000;
+      this.voiceAction = {
+        name: actionId,
+        start: performance.now(),
+        until: performance.now() + totalDur,
+        repetitions: reps,
+        speed: Number(options.speed) || 1,
+        provenance: options.provenance || 'contextual'
+      };
+      return true;
+    }
+
+    cancelVoiceAction() {
+      this.voiceAction = null;
+      this.setExpression("neutral", 0);
+      this.setBlush(0);
     }
 
     playAction(poseId, durationMs = 0) {
@@ -1523,17 +1654,17 @@
       this._updateGarden3D(now);
 
       // Expressions: Blink + Pose Emotion + AI Brain Overrides
-      const softGaze = (wIdle * 0.015 + wTea * 0.025) * (1 - wWalk);
-      this._applyExpression("blink", Math.max(blinkVal, softGaze));
-      const happyVal = Math.max(
+      const isDancing = this.behavior?.id === 'dance' && now < this.behavior.until;
+      const softGaze = isDancing ? 0 : (wIdle * 0.015 + wTea * 0.025) * (1 - wWalk);
+      this._applyExpression("blink", isDancing ? 0 : Math.max(blinkVal, softGaze));
+      const happyVal = isDancing ? (this.apiExpression === "happy" ? this.apiExpressionWeight : 0) : Math.max(
         wIdle * (0.06 + this.hoverBoost * 0.07) + wWave * 0.38 + wCheer * 0.85,
-        this.behavior?.id==='dance' && now<this.behavior.until ? .2 : 0,
         this.apiExpression === "happy" ? this.apiExpressionWeight : 0
       );
       this._applyExpression("happy", happyVal);
       this._applyExpression(
         "relaxed",
-        Math.max(wTea * 0.22 + wIdle * 0.015, this.apiExpression === "relaxed" ? this.apiExpressionWeight : 0)
+        isDancing ? (this.apiExpression === "relaxed" ? this.apiExpressionWeight : 0) : Math.max(wTea * 0.22 + wIdle * 0.015, this.apiExpression === "relaxed" ? this.apiExpressionWeight : 0)
       );
       if (this.apiExpression && !["happy", "relaxed", "blink"].includes(this.apiExpression)) {
         this._applyExpression(this.apiExpression, this.apiExpressionWeight);
@@ -1541,7 +1672,7 @@
       this._applyExpression("aa", this.mouthOpenWeight);
       // Reset asymmetric blink channels each frame so cancelling a wink is safe.
       this._applyExpression('blinkLeft',0);this._applyExpression('blinkRight',0);
-      if(this.behavior?.id==='dance' && now<this.behavior.until&&this.microMotion&&wWalk<.1)this.dancePlayer?.applyFace(this,this.behavior,now);
+      if(isDancing && this.microMotion && wWalk<.1) this.dancePlayer?.applyFace(this,this.behavior,now);
 
       this.renderer.render(this.scene, this.camera);
     }

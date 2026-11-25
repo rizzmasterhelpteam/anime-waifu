@@ -1,0 +1,92 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Model Visual Review Capture</title>
+  <style>
+    body { margin: 0; background: #262733; color: #eee; font-family: sans-serif; overflow: hidden; }
+    #stage { width: 600px; height: 800px; display: block; margin: 0 auto; }
+  </style>
+</head>
+<body>
+  <canvas id="stage" width="600" height="800"></canvas>
+  <script>window.chrome = { runtime: { getURL: p => '/' + p } };</script>
+  <script src="/vendor/vrm-bundle.js"></script>
+  <script src="/shared/defaults.js"></script>
+  <script src="/shared/dance-player.js"></script>
+  <script src="/content/secondary-motion.js"></script>
+  <script src="/content/authored-motion.js"></script>
+  <script src="/content/vrm-animator.js"></script>
+  <script>
+    (async () => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const modelKey = params.get('model') || 'gothic_red';
+        const view = params.get('view') || 'front';
+        const action = params.get('action') || 'idle';
+        const time = parseFloat(params.get('time') || '0.5');
+
+        const canvas = document.getElementById('stage');
+        const a = new WaifuVrmAnimator(canvas, { modelKey, height: 750, depth25D: false });
+        a.fetchModelBuffer = async () => ({
+          buffer: await (await fetch('/assets/models/' + (modelKey === 'gothic_red' ? 'companion_alt' : 'seraphina') + '.vrm')).arrayBuffer(),
+          source: 'bundled',
+          name: modelKey + '.vrm'
+        });
+        const ok = await a.preloadAll();
+        if (!ok) throw new Error("Failed to preload " + modelKey);
+        a.stopLoop();
+
+        a.behavior = null;
+        a.setWalking(false);
+        const poseMap = { wave: 'wave', think: 'think', tea: 'tea', celebrate: 'celebrate', rest: 'tea' };
+        a.setPose(poseMap[action] || 'idle', false);
+        a.poseEnteredAt = 0;
+        a.lastFrameTime = 0;
+
+        if (action === 'dance') {
+          await a.prepareDance();
+          a.behavior = { id: 'dance', start: 0, until: 10000, crimson: a.modelKey === 'gothic_red' };
+        } else if (['garden', 'pout', 'sidestep', 'rest', 'showPlant'].includes(action)) {
+          a.behavior = { id: action, start: 0, until: 16000, crimson: a.modelKey === 'gothic_red' };
+        } else if (action === 'walk') {
+          a.setWalking(true, 1, 210);
+        }
+
+        // Camera / Orbit / Zoom configuration
+        a.orbitPitch = a.targetOrbitPitch = 0;
+        a.orbitYaw = a.targetOrbitYaw = 0;
+        a.zoomLevel = a.targetZoomLevel = 1.0;
+        a.zoomPanY = a.targetZoomPanY = 0.50;
+
+        if (view === 'front') {
+          // Default front
+        } else if (view === 'three_quarter') {
+          a.orbitYaw = a.targetOrbitYaw = Math.PI * 0.25;
+        } else if (view === 'side') {
+          a.orbitYaw = a.targetOrbitYaw = Math.PI * 0.5;
+        } else if (view === 'back') {
+          a.orbitYaw = a.targetOrbitYaw = Math.PI;
+        } else if (view === 'face_closeup') {
+          a.zoomLevel = a.targetZoomLevel = 3.4;
+          a.zoomPanY = a.targetZoomPanY = 0.85;
+        } else if (view === 'outfit_closeup') {
+          a.zoomLevel = a.targetZoomLevel = 2.0;
+          a.zoomPanY = a.targetZoomPanY = 0.58;
+        }
+
+        const dt = 1000 / 60;
+        const frames = Math.max(1, Math.round(time * 60));
+        for (let i = 0; i <= frames; i++) {
+          a.renderFrame(i * dt);
+        }
+
+        document.title = "RENDER_COMPLETE";
+      } catch (err) {
+        document.title = "RENDER_ERROR: " + err.message;
+        console.error(err);
+      }
+    })();
+  </script>
+</body>
+</html>

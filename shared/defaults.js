@@ -53,7 +53,7 @@
 
   function getSpriteFiles(modelKey = "seraphina") {
     const isCrimson = modelKey === "gothic_red" || modelKey === "crimson";
-    const prefix = isCrimson ? "assets/sprites/crimson/" : "assets/sprites/";
+    const prefix = modelKey === "demon_queen" ? "assets/sprites/demon-queen/" : isCrimson ? "assets/sprites/crimson/" : "assets/sprites/";
     return {
       idle: `${prefix}idle.png`,
       wave: `${prefix}wave.png`,
@@ -66,7 +66,7 @@
       walk_contact_right: `${prefix}walk_contact_right.png`,
       walk_pass_right: `${prefix}walk_pass_right.png`,
       idle_blink: `${prefix}idle_blink.png`,
-      wave_alt: `${prefix}wave_alt.png`,
+      wave_alt: `${prefix}${modelKey === "demon_queen" ? "wave" : "wave_alt"}.png`,
       tea_sip: `${prefix}tea_sip.png`
     };
   }
@@ -316,7 +316,7 @@
   const DEFAULT_SETTINGS = {
     enabled: true,
     name: "Seraphina",
-    renderMode: "3d", // "3d" | "2d"
+    renderMode: "2d", // "3d" | "2d"
     modelSource: "auto", // "auto" | "custom" | "starter"
     activeModel: "seraphina", // "seraphina" | "gothic_red"
     modelName: "",
@@ -402,8 +402,11 @@
   class ActivityDirector {
     constructor(random=Math.random,now=0){this.random=random;this.nextAt=now+3000;this.lastAt={};this.last=null;}
     defer(now){this.nextAt=now+3000+this.random()*3000;}
-    pick(now,walkAllowed=true){
-      const entries=[['walk',70,0],['dance',15,45000],['garden',10,60000],['rest',5,90000]]
+    pick(now,walkAllowed=true,modelKey){
+      const activities = modelKey === 'demon_queen'
+        ? [['walk',70,0],['staffStamp',17,24000],['wingFlare',13,32000]]
+        : [['walk',70,0],['dance',15,45000],['garden',10,60000],['rest',5,90000]];
+      const entries=activities
         .filter(([id,,cooldown])=>(id!=='walk'||walkAllowed)&&now-(this.lastAt[id]??-Infinity)>=cooldown&&(id==='walk'||id!==this.last));
       const total=entries.reduce((sum,e)=>sum+e[1],0);if(!total)return null;
       let roll=this.random()*total;
@@ -456,6 +459,7 @@
   }
 
   root.WAIFU_SHARED = {
+    ENABLE_3D_MODELS: false,
     gardenState,
     CompanionBrain,
     ActivityDirector,

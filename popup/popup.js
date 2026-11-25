@@ -24,10 +24,36 @@
   };
 
   let settings = { ...DEFAULT_SETTINGS };
+  if (window.WAIFU_SHARED.ENABLE_3D_MODELS) {
+    document.querySelectorAll("[data-3d-control]").forEach(control => { control.hidden = false; });
+  }
   let timer = { ...DEFAULT_TIMER };
   let stats = { ...DEFAULT_STATS };
   let pendingAlerts = {};
   let activeHost = "";
+  let companionTabId;
+  let sizePreviewFrame = null;
+  let pendingSizePreview = null;
+  let sizeMessage = 0;
+  let displayedSize = null;
+
+  function sendSizePreview(sizePx, commit = false) {
+    if (companionTabId !== undefined && sizePx !== null) {
+      const message = ++sizeMessage;
+      chrome.tabs.sendMessage(companionTabId, { type: "WAIFU_PREVIEW_SIZE", sizePx, commit }).then(result => {
+        if (message !== sizeMessage || !result?.ok) return;
+        displayedSize = { requested: sizePx, actual: result.displayedSize };
+        updateSizeLabel();
+      }).catch(() => {});
+    }
+  }
+
+  function updateSizeLabel() {
+    const size = pendingSizePreview ?? settings.sizePx;
+    const actual = displayedSize?.requested === size ? displayedSize.actual : null;
+    els.valSize.textContent = Number.isFinite(actual) && actual !== size
+      ? `${actual}px in this tab` : `${size}px`;
+  }
   let previewAnimator = null;
   let previewRenderMode = null;
   let previewModelVersion = null;
@@ -49,7 +75,6 @@
   const els = {
     previewCanvas: document.getElementById("preview-canvas"),
     previewImage: document.getElementById("preview-image"),
-    btnPreview: document.getElementById("btn-preview"),
     btnRetry: document.getElementById("btn-retry"),
     siteStatus: document.getElementById("site-status"),
     nameInput: document.getElementById("char-name-input"),
@@ -68,7 +93,7 @@
     btnResetVrm: document.getElementById("btn-reset-vrm"),
     tabs: document.querySelectorAll(".tab"),
     panels: document.querySelectorAll(".panel"),
-    poseBtns: document.querySelectorAll(".pose-btn"),
+    poseBtns: document.querySelectorAll("#pose-grid [data-mode]"),
     rangeSize: document.getElementById("range-size"),
     valSize: document.getElementById("val-size"),
     rangeOpacity: document.getElementById("range-opacity"),
@@ -116,6 +141,7 @@
 
   function normalizePopupSettings(raw) {
     const merged = { ...DEFAULT_SETTINGS, ...(raw || {}) };
+    if (!window.WAIFU_SHARED.ENABLE_3D_MODELS) merged.renderMode = "2d";
     merged.interactionFrequency=merged.interactionFrequency==='quiet'?'quiet':'playful';
     const defAlerts = DEFAULT_SETTINGS.tabAlerts || { enabled: true, pose: "celebrate", apps: {}, customDomains: [] };
     merged.tabAlerts = {
@@ -165,6 +191,57 @@
   let pendingSettings = {};
   let activeTabId = "companion";
 
+  async function loadWatchedTabs() {
+    const list = document.getElementById("watch-tab-list");
+    const add = document.getElementById("watch-tab-add");
+    const status = document.getElementById("watch-tab-status");
+    try {
+      const [tabs, state, [currentTab]] = await Promise.all([
+        chrome.tabs.query({}), chrome.runtime.sendMessage({ type: "GET_WATCHED_TABS" }),
+        chrome.tabs.query({ active: true, currentWindow: true })
+      ]);
+      if (!state?.ok) throw Error(state?.error || "Could not load watched tabs.");
+      const watched = new Set(state.watched);
+      list.replaceChildren();
+      async function changeWatch(tabId, enabled) {
+        try {
+          const result = await chrome.runtime.sendMessage({ type: "SET_WATCHED_TAB", tabId, watched: enabled });
+          if (!result?.ok) throw Error(result?.error || "Could not update this tab.");
+          status.textContent = enabled ? "Watching this tab." : "Stopped watching this tab.";
+          await loadWatchedTabs();
+        } catch (error) { status.textContent = error.message; }
+      }
+      for (const tab of tabs) {
+        if (!Number.isInteger(tab.id) || !/^https?:\/\//i.test(tab.url || "")) continue;
+        const label = tab.title || new URL(tab.url).hostname;
+        if (!watched.has(tab.id)) continue;
+        const item = document.createElement("li");
+        item.className = "quote-item";
+        const title = document.createElement("span");
+        title.className = "quote-text";
+        title.textContent = label;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "Remove";
+        remove.onclick = () => changeWatch(tab.id, false);
+        item.append(title, remove);
+        list.append(item);
+      }
+      const alreadyWatched = watched.has(currentTab?.id);
+      add.textContent = alreadyWatched ? "Watching this tab" : "Add this tab";
+      add.disabled = alreadyWatched || !Number.isInteger(currentTab?.id) || !/^https?:\/\//i.test(currentTab?.url || "");
+      add.onclick = () => {
+        add.disabled = true;
+        changeWatch(currentTab.id, true).finally(() => {
+          if (add.textContent === "Add this tab") add.disabled = false;
+        });
+      };
+    } catch (error) {
+      add.disabled = true;
+      status.textContent = error.message;
+    }
+  }
+
   function scheduleSettingsRender() {
     if (settingsRenderFrame !== null || popupClosed) return;
     settingsRenderFrame = requestAnimationFrame(() => { settingsRenderFrame = null; renderSettingsUI(); });
@@ -207,12 +284,10 @@
   function syncPreviewImage() {
     const crimson = settings.activeModel === "gothic_red";
     const src = settings.renderMode === "2d"
-      ? (crimson ? "../assets/sprites/crimson/idle.png" : "../assets/sprites/idle.png")
+      ? "../" + window.WAIFU_SHARED.getSpriteFiles(settings.activeModel).idle
       : (crimson ? "../assets/previews/crimson-dashboard.png" : "../assets/previews/seraphina-dashboard.png");
     if (els.previewImage.getAttribute("src") !== src) els.previewImage.src = src;
     els.previewImage.alt = crimson ? "Crimson" : "Seraphina";
-    els.btnPreview.textContent = previewRequested ? "Stop preview" : "Play preview";
-    els.btnPreview.setAttribute("aria-pressed", String(previewRequested));
     if (!previewRequested) { els.previewCanvas.hidden = true; els.previewImage.hidden = false; }
   }
 
@@ -238,12 +313,12 @@
       b.classList.toggle("active", b.getAttribute("data-render") === (settings.renderMode || "2d"));
     });
 
-    const isCustomModel = settings.modelSource === "custom" && Boolean(settings.modelName);
+    const isCustomModel = window.WAIFU_SHARED.ENABLE_3D_MODELS && settings.modelSource === "custom" && Boolean(settings.modelName);
     const curActiveModel = settings.activeModel || "seraphina";
 
     if (els.statusSubtitle) {
       if (curRender === "2d") {
-        const charName = curActiveModel === "gothic_red" ? "Crimson" : "Seraphina";
+        const charName = curActiveModel === "demon_queen" ? "Demon Queen" : curActiveModel === "gothic_red" ? "Crimson" : "Seraphina";
         els.statusSubtitle.textContent = `2D illustration · ${charName}`;
       } else if (isCustomModel) {
         els.statusSubtitle.textContent = `3D avatar · ${settings.modelName || "Custom"}`;
@@ -291,10 +366,8 @@
       b.classList.toggle("active", b.dataset.mode === (settings.poseMode==='idle'||settings.interactionFrequency==='quiet'?'calm':'playful'));
     });
 
-    if (document.activeElement !== els.rangeSize) {
-      els.rangeSize.value = settings.sizePx;
-    }
-    els.valSize.textContent = `${settings.sizePx}px`;
+    els.rangeSize.value = pendingSizePreview ?? settings.sizePx;
+    updateSizeLabel();
     document.querySelectorAll(".size-preset").forEach(button => {
       const selected = Number(button.dataset.size) === settings.sizePx;
       button.classList.toggle("active", selected);
@@ -631,6 +704,7 @@
       tab.addEventListener("click", () => {
         const id = tab.getAttribute("data-tab");
         activeTabId = id;
+        if (id === "alerts") loadWatchedTabs();
         previewAnimator?.setPaused(document.hidden || id !== "companion" || !previewRequested);
         els.tabs.forEach((t) => {
           t.classList.toggle("active", t === tab);
@@ -652,12 +726,6 @@
       });
     });
 
-    els.btnPreview.addEventListener("click", async () => {
-      previewRequested = !previewRequested;
-      syncPreviewImage();
-      previewAnimator?.setPaused(!previewRequested || document.hidden);
-      if (previewRequested) await ensurePreviewAnimator();
-    });
     els.btnRetry.addEventListener("click", async () => {
       els.btnRetry.disabled = true;
       els.siteStatus.textContent = "Reconnecting…";
@@ -706,7 +774,7 @@
             if (els.vrmFileInput) els.vrmFileInput.click();
             return;
           }
-          if (settings.modelSource === "custom") {
+          if (window.WAIFU_SHARED.ENABLE_3D_MODELS && settings.modelSource === "custom") {
             await WAIFU_MODEL_STORE.clearCustomModel();
           }
           previewWebglFailed = false;
@@ -715,7 +783,7 @@
             activeModel: modelKey,
             modelSource: "auto",
             modelName: "",
-            name: modelKey === "gothic_red" ? "Crimson" : "Seraphina",
+            name: card.querySelector(".model-name").textContent,
             modelVersion: (Number(settings.modelVersion) || 1) + 1
           });
           await ensurePreviewAnimator(true);
@@ -788,6 +856,8 @@
         const sizePx = Number(button.dataset.size);
         els.rangeSize.value = sizePx;
         els.valSize.textContent = `${sizePx}px`;
+        pendingSizePreview = null;
+        sendSizePreview(sizePx, true);
         saveSettings({ sizePx });
         renderSettingsUI();
       });
@@ -795,11 +865,19 @@
     els.rangeSize.addEventListener("input", () => {
       const sz = Number(els.rangeSize.value);
       els.valSize.textContent = `${sz}px`;
-      saveSettings({ sizePx: sz }, false);
+      pendingSizePreview = sz;
+      if (sizePreviewFrame === null) {
+        sizePreviewFrame = requestAnimationFrame(() => {
+          sizePreviewFrame = null;
+          sendSizePreview(pendingSizePreview);
+        });
+      }
     });
     els.rangeSize.addEventListener("change", () => {
       const sz = Number(els.rangeSize.value);
+      sendSizePreview(sz, true);
       saveSettings({ sizePx: sz }, true);
+      pendingSizePreview = null;
     });
 
     els.rangeOpacity.addEventListener("input", () => {
@@ -1173,6 +1251,7 @@
   async function init() {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      companionTabId = tab?.id;
       if (tab?.url && (tab.url.startsWith("http://") || tab.url.startsWith("https://"))) {
         activeHost = new URL(tab.url).hostname.toLowerCase();
       }
@@ -1198,6 +1277,8 @@
     window.addEventListener("pagehide", () => {
       popupClosed = true;
       if (settingsRenderFrame !== null) cancelAnimationFrame(settingsRenderFrame);
+      if (sizePreviewFrame !== null) cancelAnimationFrame(sizePreviewFrame);
+      if (pendingSizePreview !== null) pendingSettings.sizePx = pendingSizePreview;
       clearTimeout(saveDebounceTimer);
       if (Object.keys(pendingSettings).length) chrome.runtime.sendMessage({ type: "UPDATE_SETTINGS", patch: pendingSettings }).catch(() => {});
       clearInterval(timerTickInterval);

@@ -4,6 +4,7 @@ const start=source.indexOf('  function requestBehavior(action)');
 const end=source.indexOf('  chrome.runtime.onMessage.addListener',start);
 let motion=false,paused=true,performed=null,walk=null,scheduled=0;
 const state={gardenSequence:null,behaviorRequest:0,routine:{nextAt:0},animator:{setMicroMotion:v=>motion=v,setPaused:v=>paused=v},hostEl:{},document:{hidden:false},isFullscreenBlocked:()=>false,Date,performance:{now:()=>1000},lastPageActivity:0,stopStroll(){},settings:{poseMode:'idle',interactionFrequency:'quiet',microMotion:false,autoStroll:false,position:{right:24,bottom:18},sizePx:280},brain:{},nextStrollAt:0,performBehavior:(id,manual)=>performed={id,manual},scheduleAutoBehavior:()=>scheduled++,clampPosition:(right,bottom)=>({right,bottom}),runSmoothStroll:(delta,duration)=>walk={delta,duration},syncPose(){},handleClickReaction:()=>performed={id:'interact'}};
+state.voiceControlsMotion=false;
 vm.createContext(state);vm.runInContext(source.slice(start,end),state);
 assert.equal(state.requestBehavior('auto').ok,true);assert.equal(state.settings.interactionFrequency,'playful');assert.equal(state.settings.poseMode,'auto');assert(motion&&!paused);assert.equal(state.routine.nextAt,4000);assert.equal(scheduled,1);assert.equal(performed.id,'greet');
 state.settings.interactionFrequency='quiet';assert.equal(state.requestBehavior('dance').ok,true);assert.equal(performed.id,'dance');assert(performed.manual,'Explicit dance must bypass automatic quiet gating');
@@ -14,4 +15,7 @@ assert.equal(state.requestBehavior('playful').ok,true);assert.equal(state.settin
 assert.equal(state.requestBehavior('auto').ok,true);assert.equal(state.settings.interactionFrequency,'playful');
 assert.equal(state.requestBehavior('missing').ok,false);
 state.document.hidden=true;assert.equal(state.requestBehavior('dance').ok,false);
+state.document.hidden=false;state.voiceControlsMotion=true;
+assert.equal(state.requestBehavior('dance').ok,false);
+assert.equal(state.requestBehavior('walk').ok,false);
 console.log('Control checks passed: Quiet-to-Auto, animation resume, immediate manual dance/walk, invalid and hidden-page feedback.');

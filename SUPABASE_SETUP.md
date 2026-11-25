@@ -7,7 +7,7 @@ Project: `kzagpsiqmpxohpwjlmuo` (Singapore). No Vercel deployment is required.
 - Profiles and companion preferences, owned by the authenticated user.
 - Conversations and messages with indexed ownership constraints and cascade deletion.
 - Row-level security on all app tables; anonymous access is denied.
-- Atomic token-issuance limits: 20 starts/minute and 100/day per account, stored in a private schema. Only the server role can consume quota. These are session-start limits, not audio-minute billing limits.
+- The server enforces 20 token issuances per minute and 100 per UTC day per account. A limited response includes the time until the quota resets in the `Retry-After` header.
 - `companion-voice`: validates the bearer session with Supabase Auth and issues a single-use Gemini token, valid for ten minutes, with a one-minute connection-start window. Model, voice, persona, audio output and context compression are constrained on the server. The model is fixed to `gemini-3.8-live`; Extended Thinking is not used.
 - `companion-chat`: retired; authenticated requests return HTTP 410 with an instruction to upgrade. It makes no AI calls.
 - `auth-complete`: a public static email-confirmation landing page.
@@ -27,11 +27,11 @@ The voice gateway setting `verify_jwt=false` is intentional: the function perfor
 
 ## Extension
 
-Reload the extension and refresh existing tabs. Open **Account** for email/password signup/login, Google PKCE login, explicit save/load of preferences, voice, sign-out and deletion of previous text history. New passwords must have at least 12 characters. Sync is manual to avoid silently overwriting local preferences; browser positions, hidden domains and custom model files stay local.
+Reload the extension and refresh existing tabs. Open **Account** to sign in with email and password or save and restore preferences. Preference sync is manual. Browser positions, hidden domains, and custom model files stay local.
 
-Choose **Open voice conversation**, then **Start conversation** and allow microphone access. Voice runs in its own extension window so closing the dashboard popup does not end the call. Keep the voice window open. Mute stops microphone transmission; End call, closing the window, or the ten-minute deadline stops capture and playback. Signing out is checked every 30 seconds during a call. Network interruptions end the call with a clear retry action; automatic session resumption is not implemented in this release.
+Click **Voice off** in the extension popup or the microphone on the companion. If the button changes to **Allow mic**, open the setup page and choose the browser's persistent Allow option. The setup page closes once background capture works. Voice continues when you close the dashboard or switch tabs. The extension renews the connection and retries temporary failures. Click the mic again or sign out to end the call.
 
-Microphone audio goes directly from the extension to Gemini over a constrained WebSocket, as 16 kHz mono PCM in 20 ms frames. Incoming native PCM speech is played without a transcription/TTS pipeline. Gemini interruption events discard queued playback. Seraphina uses Sulafat with a warm, relaxed, mature delivery; Crimson uses Leda with a brighter, more animated adult delivery. Both default to English with a natural Japanese accent, guided by server-side instructions. They change language/accent only on explicit request. Accent fidelity and perceived vocal character require a real listening test; these are prompt instructions rather than a guaranteed accent parameter. These are prebuilt native voices, not cloned voices. The window shows a speaking indicator; character mouth/lip animation is not yet driven by voice audio.
+The extension streams 16 kHz mono PCM in 50 ms frames directly to Gemini over a constrained WebSocket. Gemini returns speech audio, which drives the character's mouth. Seraphina uses Sulafat, Crimson uses Leda, and Demon Queen uses Kore. Server-side prompts guide accent and delivery.
 
 This extension does not save voice recordings or transcripts. Google's processing/retention terms still apply. Context compression bounds retained audio context; it does not make the API free or establish a hard dollar budget. Before public release, measure actual billed usage and set commercial minute limits/budget controls; the current session-start quota is only an abuse guard.
 
@@ -41,8 +41,6 @@ Sessions and PKCE verifiers live in extension-origin IndexedDB, not page-accessi
 
 ## Development and validation
 
-`npm ci`, `npm run build:auth`, `npm run test:voice`, and `npm run test:cloud`. Voice contract checks cover rejected auth/anonymous users, oversized payloads, missing configuration, quota exhaustion, fixed model/voice constraints, token expiration, PCM conversion, interruption playback cancellation, mute and end-call microphone cleanup. Live HTTP checks confirm unauthenticated/invalid-session voice requests and anonymous data access are denied. Database ownership and quota checks from the initial setup remain applicable; no schema changes were needed for voice.
-
-The previous unpacked extension Account UI was tested without sending test emails. Voice tests use mocked capture/provider responses; a real microphone-to-Gemini round trip and Google login still require the private configuration above. No private provider credentials were supplied or tested during setup.
+`npm run test:voice` covers permission recovery, cancelled starts, quota responses, short-lived tokens, renewal, and audio cleanup with simulated device and transport responses. `npm run test:cloud` checks the deployed functions and verifies that the project rejects unauthenticated requests. Use a test account and an unpacked build to verify browser permission behavior and live Gemini playback.
 
 References: [Supabase Google login](https://supabase.com/docs/guides/auth/social-sign-in/auth-google), [function secrets](https://supabase.com/docs/guides/functions/secrets), [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp), [Gemini Live API](https://aistudio.google.com/docs/live-api), [ephemeral tokens](https://aistudio.google.com/docs/live-api/ephemeral-tokens).

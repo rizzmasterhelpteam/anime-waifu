@@ -18,12 +18,37 @@ const status=document.querySelector('#status'),seek=document.querySelector('#see
 const sprite=new WAIFU_DANCE.SpriteDance(),ctx=document.querySelector('#source').getContext('2d');
 const animator=new WaifuVrmAnimator(document.querySelector('#rig'),{modelKey:model,height:480,depth25D:false});
 animator.fetchModelBuffer=async()=>({buffer:await(await fetch('/assets/models/'+(model==='gothic_red'?'companion_alt':'seraphina')+'.vrm')).arrayBuffer(),name:model+'.vrm',source:'bundled'});
-let running=false,clock=0,seconds=3.5,ready=false,drawSequence=0;
+const urlParams = new URLSearchParams(location.search);
+const initialTime = parseFloat(urlParams.get('time') || '3.5');
+const speakParam = urlParams.get('speak') === '1';
+const mouthWeight = parseFloat(urlParams.get('mouth') || (speakParam ? '0.8' : '0'));
+const closeupParam = urlParams.get('closeup') === '1';
+let running=false,clock=0,seconds=initialTime,ready=false,drawSequence=0;
 async function show(t){
- const sequence=++drawSequence;seconds=t;await sprite.page(Math.floor(t));await sprite.page(Math.floor(t)+1);
+ const sequence=++drawSequence;seconds=t;
+ const pageIdx=Math.floor(t);
+ await sprite.page(pageIdx);await sprite.page(pageIdx+1);
  if(sequence!==drawSequence)return;
- const now=10000+t*1000;ctx.clearRect(0,0,368,480);sprite.draw(ctx,{start:10000},now,0,0,368,480);
- animator.behavior={id:'dance',start:10000,until:20000};animator.renderFrame(now);
+ const now=10000+t*1000;ctx.clearRect(0,0,368,480);
+ sprite.draw(ctx,{start:10000},now,0,0,368,480);
+ animator.behavior={id:'dance',start:10000,until:20000,crimson:model==='gothic_red'};
+ if(mouthWeight>0)animator.mouthOpenWeight=mouthWeight;
+ if(!running){
+  // Warm up and simulate transition to ensure 100% blend and exact timestamp pose
+  const dt=1000/60,frames=Math.max(1,Math.round(t*60));
+  for(let i=0;i<=frames;i++){
+   if(mouthWeight>0)animator.mouthOpenWeight=mouthWeight;
+   animator.renderFrame(10000+i*dt);
+  }
+ }else{
+  animator.renderFrame(now);
+ }
+ if(closeupParam&&animator.camera){
+  const h=animator.modelHeight||1.58;
+  animator.camera.position.set(0,h*0.87,0.85);
+  animator.camera.lookAt(0,h*0.85,0);
+  animator.renderer.render(animator.scene,animator.camera);
+ }
  status.textContent=model+' • '+t.toFixed(2)+' s';seek.value=t;
 }
 async function frame(now){if(!running)return;const t=(now-clock)/1000;if(t>=10){running=false;play.textContent='Play';await show(9.999);return;}await show(t);if(running)requestAnimationFrame(frame);}
@@ -38,5 +63,5 @@ document.querySelector('#export').onclick=async()=>{
 };
 seek.oninput=()=>{running=false;play.textContent='Play';show(Number(seek.value));};
 for(const time of [.5,1.5,2.5,3.5,4.5,5.5,6,6.8,7.2,8,8.8,9.5]){const button=document.createElement('button');button.textContent=time+' s';button.onclick=()=>{running=false;play.textContent='Play';show(time);};document.querySelector('#poses').append(button);}
-(async()=>{await animator.preloadAll();animator.stopLoop();await Promise.all([sprite.prepare(model),animator.prepareDance()]);ready=true;await show(seconds);})().catch(e=>status.textContent='ERROR: '+e.message);
+(async()=>{await animator.preloadAll();animator.stopLoop();await Promise.all([sprite.prepare(model),animator.prepareDance()]);ready=true;await show(seconds);document.title='SYNC_COMPLETE';})().catch(e=>status.textContent='ERROR: '+e.message);
 </script></html>

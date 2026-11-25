@@ -16,6 +16,13 @@ vm.runInThisContext(fs.readFileSync(path.join(root,'shared/dance-player.js'),'ut
    assert(sprite.draw(ctx,{start:0},second*1000,0,0,320,420));
    await Promise.all([...sprite.pending.values()]);assert(sprite.pages.size<=2);
   }
+  let cleared=0;
+  const beforeDraw=()=>cleared++;
+  assert.equal(sprite.draw(ctx,{start:0},0,0,0,320,420,beforeDraw),false);
+  assert.equal(cleared,0,'Buffering must leave the preceding frame intact');
+  await Promise.all([...sprite.pending.values()]);
+  assert(sprite.draw(ctx,{start:0},0,0,0,320,420,beforeDraw));
+  assert.equal(cleared,1);
   sprite.release();assert.equal(sprite.pages.size,0);
   const skeleton=new WAIFU_DANCE.SkeletonDance();assert.equal(await skeleton.prepare(model),10);
   const T=WAIFU_VRM_VENDOR.THREE,boneMap=new Map();for(const key of ['hips','leftUpperArm','leftUpperLeg','head'])boneMap.set(key,{node:new T.Object3D()});

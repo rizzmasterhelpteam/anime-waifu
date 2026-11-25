@@ -37,6 +37,7 @@
       this.pivotQ = new THREE.Quaternion();
       this.offset = new THREE.Vector3();
       const json = gltf.parser?.json || {};
+      this.detailedCrimson = json.asset?.extras?.crimsonDesignB?.version === 2;
       const nodeMap = new Map();
       gltf.scene.traverse(node => {
         const index = gltf.parser?.associations?.get(node)?.nodes;
@@ -150,7 +151,11 @@
       targets[6] = (-this.accelX * 0.0015 + stride * walk * 0.010) * gain;
       targets[7] = (footfall * walk * 0.035 - this.accelY * 0.004 + Math.sin(t * 1.4) * 0.006) * gain;
       targets[8] = (-this.accelX * 0.004 + stride * walk * 0.025) * gain;
-      this.channels[0].damping = 0.48 + walk * 0.16;
+      if (this.detailedCrimson) {
+        for (let i = 0; i < 3; i++) targets[i] *= 0.5;
+        for (let i = 5; i < 9; i++) targets[i] *= 0.78;
+      }
+      this.channels[0].damping = (this.detailedCrimson ? 0.64 : 0.48) + walk * 0.16;
       const count = Math.ceil(dt * 120), h = dt / count;
       for (let n = 0; n < count; n++) {
         for (let i = 0; i < this.channels.length; i++) {

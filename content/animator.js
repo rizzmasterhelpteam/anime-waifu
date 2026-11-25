@@ -17,6 +17,15 @@
         EXTRA_SPRITES
       );
 
+  const WALK_FRAMES = ["walk_left", "walk_pass_left", "walk_contact_right", "walk_pass_right"];
+  // Mouth bounds in the original 460 × 600 drawings. The open-mouth plates are
+  // painted in each character's wave pose and share her original lip colors.
+  const SPEECH_ART = {
+    seraphina: { idle: [222, 209], open: [222, 208], width: 46, height: 30 },
+    gothic_red: { idle: [220, 228], open: [220, 224], victory: [219, 218], width: 50, height: 35 },
+    demon_queen: { idle: [220, 261], width: 44, height: 28 }
+  };
+
   function clamp(val, min, max) {
     return val < min ? min : val > max ? max : val;
   }
@@ -25,6 +34,16 @@
     { x0: 148, y0: 130, w: 64, h: 62 },
     { x0: 224, y0: 128, w: 74, h: 62 }
   ];
+  const RED_EYE_ROIS = {
+    gothic_red: [
+      { x0: 151, y0: 172, w: 53, h: 43 },
+      { x0: 232, y0: 159, w: 56, h: 48 }
+    ],
+    demon_queen: [
+      { x0: 151, y0: 212, w: 62, h: 42 },
+      { x0: 230, y0: 210, w: 59, h: 43 }
+    ]
+  };
 
   function createOffscreenCanvas(w, h) {
     if (typeof document === "undefined" || typeof document.createElement !== "function") return null;
@@ -34,7 +53,7 @@
     return c;
   }
 
-  function extractEyeRegion(roiData, w, h) {
+  function extractEyeRegion(roiData, w, h, redEyes) {
     const px = roiData.data;
     const n = w * h;
     const irisSeeds = [];
@@ -53,7 +72,10 @@
       if (a > 180 && lum >= 120 && b >= r - 2 && b - r < 16 && g >= r - 6 && lum > 180) {
         scleraMask[i] = 1;
       }
-      if (a > 200 && b - g > 44 && b - r > 22 && r < 168 && g < 132 && b > 110) {
+      const irisColor = redEyes
+        ? r - g > 47 && r - b > 18 && g < 144 && b < 183
+        : b - g > 44 && b - r > 22 && r < 168 && g < 132 && b > 110;
+      if (a > 200 && irisColor) {
         irisMask[i] = 1;
         irisSeeds.push(i % w, (i / w) | 0);
       }
@@ -220,7 +242,7 @@
     return { scleraCanvas, irisCanvas, clipCanvas, w, h };
   }
 
-  function buildEyeRig(bmp) {
+  function buildEyeRig(bmp, modelKey) {
     const probe = createOffscreenCanvas(74, 62);
     if (!probe || !bmp) return null;
     const pCtx = probe.getContext && probe.getContext("2d", { willReadFrequently: true });
@@ -228,11 +250,12 @@
       return null;
     }
     const eyes = [];
-    for (const roi of EYE_ROIS) {
+    const redROIs = RED_EYE_ROIS[modelKey];
+    for (const roi of redROIs || EYE_ROIS) {
       pCtx.clearRect(0, 0, roi.w, roi.h);
       pCtx.drawImage(bmp, roi.x0, roi.y0, roi.w, roi.h, 0, 0, roi.w, roi.h);
       const data = pCtx.getImageData(0, 0, roi.w, roi.h);
-      const region = extractEyeRegion(data, roi.w, roi.h);
+      const region = extractEyeRegion(data, roi.w, roi.h, Boolean(redROIs));
       if (!region) return null;
       eyes.push(Object.assign({ x0: roi.x0, y0: roi.y0 }, region));
     }
@@ -297,9 +320,13 @@
 
       // Walk & 60fps continuous motion state (-1 = left, 1 = right)
       this.walkTarget = 0;
+      this.torsoImpact = null;
+      this.staffImpactActive = false;
+      this.reducedMotion = root.matchMedia?.("(prefers-reduced-motion: reduce)");
       this.walkAmount = 0;
       this.walkDir = -1;
-      this.walkStart = this.startTime;
+      this.dragging = false;
+      this.dragDepth = 1;
       this.walkPhase = 0;
       this.walkSpeed = 0;
       this.targetWalkSpeed = 0;
@@ -310,13 +337,22 @@
       this.smoothBodyScaleY = 1;
       this.lastCanvasTransform = "";
 
+      // Voice emotion, lip sync and gesture state
+      this.apiExpression = null;
+      this.apiExpressionWeight = 0;
+      this.mouthOpenWeight = 0;
+      this.speechMouthOpen = 0;
+      this.conversationMode = false;
+      this.blushWeight = 0;
+      this.voiceAction = null;
+
       this.resize(this.displayHeight);
     }
 
-    resize(heightPx) {
+    resize(heightPx, { preview = false } = {}) {
       this.displayHeight = clamp(Number(heightPx) || 175, 90, 1000);
       this.displayWidth = Math.round(this.displayHeight * this.aspect);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(1800000 / (this.displayWidth * this.displayHeight)));
+      const dpr = Math.min((typeof window !== "undefined" ? window.devicePixelRatio : 1) || 1, 2, Math.sqrt(1800000 / (this.displayWidth * this.displayHeight)));
 
       this.dpr = dpr;
       const cssW = `${this.displayWidth}px`;
@@ -325,10 +361,14 @@
       const nextH = Math.round(this.displayHeight * dpr);
       if (this.canvas.style.width !== cssW) this.canvas.style.width = cssW;
       if (this.canvas.style.height !== cssH) this.canvas.style.height = cssH;
+      // Keep the existing pixels during a slider drag. Changing either backing
+      // dimension clears the canvas and is much more expensive than CSS sizing.
+      if (preview) return;
+      const backingChanged = this.canvas.width !== nextW || this.canvas.height !== nextH;
       if (this.canvas.width !== nextW) this.canvas.width = nextW;
       if (this.canvas.height !== nextH) this.canvas.height = nextH;
 
-      if (!this.microMotion || this.paused) {
+      if (backingChanged || !this.microMotion || this.paused) {
         this.renderFrame(performance.now());
       }
     }
@@ -362,7 +402,10 @@
       const spriteFiles = root.WAIFU_SHARED?.getSpriteFiles
         ? root.WAIFU_SHARED.getSpriteFiles(this.modelKey)
         : SPRITE_FILE_MAP;
-      const defaultIdle = this.modelKey === "gothic_red" ? "assets/sprites/crimson/idle.png" : "assets/sprites/idle.png";
+      const defaultIdle = spriteFiles.idle;
+      if (/^(dance_[0-4]|staffStamp_[0-2]|wingFlare_[0-2])$/.test(poseId) && modelKey === "demon_queen") {
+        spriteFiles[poseId] = `assets/sprites/demon-queen/${poseId}.png`;
+      }
       const filePath = spriteFiles[poseId] || defaultIdle;
       const promise = (async () => {
         const url = chrome.runtime.getURL(filePath);
@@ -403,23 +446,45 @@
       return this.batchLoadPromise;
     }
 
+    async prepareDemonMotion(id) {
+      if (id === "wingFlare") {
+        if (!await this.loadSprite("idle")) throw Error("Demon Queen sprite unavailable");
+        return;
+      }
+      const frames = await Promise.all([0, 1, 2].map(index => this.loadSpriteDirect(`${id}_${index}`)));
+      if (frames.some(frame => !frame)) throw Error("Demon Queen motion unavailable");
+    }
+
     async prepareDance() {
+      if (this.modelKey === "demon_queen") {
+        const frames = await Promise.all(Array.from({ length: 5 }, (_, i) => this.loadSpriteDirect(`dance_${i}`)));
+        if (frames.some(frame => !frame)) throw Error("Dance sprites unavailable");
+        return 8;
+      }
       if(!root.WAIFU_DANCE)throw Error('Reload the extension to load dance playback');
       this.dancePlayer??=new root.WAIFU_DANCE.SpriteDance();
       return this.dancePlayer.prepare(this.modelKey);
     }
 
     async setModelKey(modelKey) {
-      const cleanKey = modelKey === "gothic_red" ? "gothic_red" : "seraphina";
+      const cleanKey = ["demon_queen", "gothic_red"].includes(modelKey) ? modelKey : "seraphina";
       if (this.modelKey === cleanKey) return;
       this.dancePlayer?.release();
       this.behavior=null;
       this.modelKey = cleanKey;
+      this.poseRequest = (this.poseRequest || 0) + 1;
       for (const bmp of this.sprites.values()) bmp.close?.();
       this.sprites.clear();
       this.loadingPromises.clear();
       this.batchLoadPromise = null;
       this.eyeRigs.clear();
+      this.speechMouthOpen = 0;
+      this.speechPlates?.clear();
+      this.mouthOpenWeight = 0;
+      this.torsoImpact = null;
+      this.staffImpactActive = false;
+      this.demonWingSource = null;
+      this.demonWingFrames?.clear();
       await this.preloadAll();
       const current = this.currentPose || "idle";
       if (this.sprites.has(current)) {
@@ -429,10 +494,13 @@
     }
 
     async setPose(poseId, withBounce = true) {
+      const request = this.poseRequest = (this.poseRequest || 0) + 1;
+      const model = this.modelKey;
       const target = SPRITE_POSES[poseId] ? poseId : "idle";
       if (!this.sprites.has(target)) {
         await this.loadSprite(target);
       }
+      if (this.destroyed || request !== this.poseRequest || model !== this.modelKey) return;
       if (target !== this.currentPose) {
         this.currentPose = target;
         this.poseEnteredAt = performance.now();
@@ -443,6 +511,58 @@
       if (!this.microMotion || this.paused) {
         this.renderFrame(performance.now());
       }
+    }
+
+    setExpression(name, weight = 1.0) {
+      this.apiExpression = name || null;
+      this.apiExpressionWeight = clamp(Number(weight) || 0, 0, 1);
+      if (["blush", "shy", "embarrassed"].includes(this.apiExpression)) {
+        this.blushWeight = this.apiExpressionWeight * (this.apiExpression === "blush" ? 1.0 : this.apiExpression === "embarrassed" ? 0.95 : 0.65);
+      } else {
+        this.blushWeight = 0;
+      }
+      if (!this.microMotion || this.paused) this.renderFrame(performance.now());
+    }
+
+    setMouthOpen(weight = 0) {
+      this.mouthOpenWeight = clamp(Number(weight) || 0, 0, 1);
+      if (!this.microMotion || this.paused) this.renderFrame(performance.now());
+    }
+
+    setConversationMode(enabled) {
+      this.conversationMode = enabled;
+      if (!enabled) {
+        this.speechMouthOpen = 0;
+        this.setMouthOpen(0);
+      }
+    }
+
+    setBlush(weight = 0) {
+      this.blushWeight = clamp(Number(weight) || 0, 0, 1);
+      if (!this.microMotion || this.paused) this.renderFrame(performance.now());
+    }
+
+    playVoiceAction(actionId, options = {}) {
+      const dur = (Number(options.duration) || 3.0) * 1000;
+      this.voiceAction = {
+        name: actionId,
+        start: performance.now(),
+        until: performance.now() + dur,
+        duration: dur,
+        provenance: options.provenance || 'contextual',
+        intensity: options.intensity ?? 1
+      };
+      if (actionId === 'wave' && this.modelKey !== 'demon_queen') this.setPose('wave', false);
+      else if (['fold_arms', 'turn_away', 'look_back', 'point', 'present'].includes(actionId)) this.setPose('think', false);
+      else if (['victory', 'celebrate'].includes(actionId)) this.setPose('celebrate', false);
+      return true;
+    }
+
+    cancelVoiceAction() {
+      this.voiceAction = null;
+      this.setExpression("neutral", 0);
+      this.setBlush(0);
+      this.setPose("idle", false);
     }
 
     setMicroMotion(enabled) {
@@ -472,22 +592,44 @@
       }
     }
 
+    canWalk() {
+      return this.microMotion && !this.paused && WALK_FRAMES.every(key => this.sprites.has(key));
+    }
+
     setWalking(active, dirX = 0, speedPx = this.displayHeight * 0.42) {
-      this.targetWalkSpeed = active ? Math.max(0, speedPx) : 0;
       const next = active ? 1 : 0;
-      if (next === 1 && this.walkTarget === 0) {
-        this.walkStart = performance.now();
+      if (this.walkTarget !== next) {
+        this.deferBlink();
+        if (next && this.canWalk()) this.walkAmount = Math.max(this.walkAmount, .13);
       }
       this.walkTarget = next;
-      if (dirX > 0.5) {
+      this.targetWalkSpeed = active ? Math.max(0, speedPx) : 0;
+      if (active && dirX > 0.5) {
         this.walkDir = 1;
-      } else if (dirX < -0.5) {
+      } else if (active && dirX < -0.5) {
         this.walkDir = -1;
       }
     }
 
+    setDragging(active) {
+      this.dragging = active;
+      if (active) {
+        this.dragDepth = 0;
+        this.torsoImpact = null;
+      }
+      this.deferBlink();
+    }
+
+    deferBlink() {
+      this.blinkUntil = 0;
+      this.doubleBlinkQueued = false;
+      this.nextBlinkAt = Math.max(this.nextBlinkAt, performance.now() + 350);
+    }
+
     setPaused(paused) {
-      this.paused = Boolean(paused);
+      const next = Boolean(paused);
+      if (next === this.paused) return;
+      this.paused = next;
       if (this.paused) {
         this.stopLoop();
       } else if (this.microMotion && !this.destroyed) {
@@ -505,7 +647,7 @@
 
     getEyeRig(poseKey, bmp) {
       if (this.eyeRigs.has(poseKey)) return this.eyeRigs.get(poseKey);
-      const rig = buildEyeRig(bmp);
+    const rig = buildEyeRig(bmp, this.modelKey);
       this.eyeRigs.set(poseKey, rig);
       return rig;
     }
@@ -533,7 +675,9 @@
           this.rafId = null;
           return;
         }
-        if (now - this.lastFrameTime >= 1000 / (this.behavior?.id === "dance" || this.walkAmount>.01 ? 60 : 30) - 0.5) this.renderFrame(now);
+        const demonBlink = this.modelKey === "demon_queen" && now < this.blinkUntil;
+        const fineMotion = this.conversationMode && (this.voiceAction || this.speechMouthOpen > .02);
+        if (now - this.lastFrameTime >= 1000 / (this.behavior?.id === "dance" || this.walkAmount>.01 || demonBlink || fineMotion ? 60 : 30) - 0.5) this.renderFrame(now);
         this.rafId = requestAnimationFrame(tick);
       };
       this.rafId = requestAnimationFrame(tick);
@@ -559,10 +703,13 @@
       this.eyeRigs.clear();
       this.eyeScratchCanvas = null;
       this.eyeScratchCtx = null;
+      this.speechPlates?.clear();
+      this.demonWingSource = null;
+      this.demonWingFrames?.clear();
     }
 
     updateBlinkState(now) {
-      if (!this.microMotion || this.walkAmount > 0.15 || this.currentPose !== "idle") {
+      if (!this.microMotion || this.dragging || this.walkAmount > 0.12 || this.currentPose !== "idle") {
         return false;
       }
       if (now >= this.nextBlinkAt) {
@@ -581,13 +728,30 @@
     }
 
     resolveActiveFrame(now) {
-      // Registered side-view frames keep the character facing the direction of travel.
-      if (this.walkAmount > 0.12) {
-        const keys = ["walk_left", "walk_pass_left", "walk_contact_right", "walk_pass_right"];
-        const key = keys[Math.floor(this.walkPhase / (Math.PI * 0.5)) % 4];
-        return { key: this.sprites.has(key) ? key : "walk_left", offsetX: 0, offsetY: 0, flipX: this.walkDir > 0, isSipping: false };
+      if (this.walkAmount > 0.12 && this.canWalk()) {
+        const key = WALK_FRAMES[Math.floor(this.walkPhase / (Math.PI * 0.5))];
+        return { key, offsetX: 0, offsetY: 0, flipX: this.walkDir > 0, isSipping: false };
       }
-
+      if (this.modelKey === "demon_queen" && this.microMotion && now < this.behavior?.until) {
+        const { id, start } = this.behavior;
+        if (id === "wingFlare") {
+          return { key: "idle", offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
+        }
+        if (id === "staffStamp") {
+          const elapsed = Math.max(0, now - start);
+          const stages = [[170, null], [460, 0], [650, 1], [1370, 2]];
+          const index = stages.find(([end]) => elapsed < end)?.[1];
+          const key = index == null ? "idle" : `${id}_${index}`;
+          return { key, offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
+        }
+        if (this.behavior.id === "dance") {
+          const beat = [0, 2, 1, 4, 0, 3, 1, 4, 0];
+          const elapsed = Math.max(0, now - start);
+          const key = elapsed < 250 || elapsed >= 7450 ? "idle" :
+            `dance_${beat[Math.floor((elapsed - 250) / 400) % beat.length]}`;
+          return { key, offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
+        }
+      }
       // 2) Tea break: cozy sip every 5 seconds (3.6s..5.0s of every 5s cycle)
       if (this.currentPose === "tea" && this.microMotion && this.sprites.has("tea_sip")) {
         const teaElapsed = Math.max(0, now - this.poseEnteredAt);
@@ -614,6 +778,11 @@
 
       // 4) Pixel-locked natural blink while idle
       if (this.currentPose === "idle" && this.updateBlinkState(now) && this.sprites.has("idle_blink")) {
+        if (this.modelKey === "demon_queen") {
+          const phase = clamp(1 - (this.blinkUntil - now) / 135, 0, 1);
+          const blink = Math.sin(phase * Math.PI);
+          return { key: "idle", blink, offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
+        }
         return { key: "idle_blink", offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
       }
 
@@ -627,6 +796,9 @@
 
       const dt = clamp((now - this.lastFrameTime) * 0.001, 0.001, 0.05);
       this.lastFrameTime = now;
+      const mouthSpeed = this.mouthOpenWeight > (this.speechMouthOpen || 0) ? 18 : 12;
+      this.speechMouthOpen = (this.speechMouthOpen || 0) +
+        (this.mouthOpenWeight - (this.speechMouthOpen || 0)) * (1 - Math.exp(-mouthSpeed * dt));
 
       // Frame-rate-independent exponential smoothing for liquid 60fps+ feel
       const lerpFactor = 1 - Math.exp(-11 * dt);
@@ -639,27 +811,42 @@
 
       const walkLerp = 1 - Math.exp(-15 * dt);
       this.walkAmount += (this.walkTarget - this.walkAmount) * walkLerp;
+      // Hold the last stride as momentum settles, then return to the standing sprite once.
+      if (this.microMotion && this.walkTarget) {
+        this.walkSpeed += (this.targetWalkSpeed - this.walkSpeed) * (1 - Math.exp(-10 * dt));
+        const cyclesPerSecond = clamp(this.walkSpeed / (this.displayHeight * .46), .48, 1.6);
+        this.walkPhase = (this.walkPhase + dt * Math.PI * 2 * cyclesPerSecond) % (Math.PI * 2);
+      } else if (this.walkAmount <= 0.01) {
+        this.walkPhase = 0;
+        this.walkSpeed = 0;
+      }
 
       const dragLerp = 1 - Math.exp(-14 * dt);
       this.smoothDragLag += (this.dragVelX - this.smoothDragLag) * dragLerp;
       this.dragVelX *= Math.exp(-10 * dt);
 
-      if(this.behavior?.id==='dance' && this.dancePlayer?.meta && now<this.behavior.until && this.microMotion){
+      const walking = this.walkAmount > .12 && this.canWalk();
+      if(!walking && this.behavior?.id==='dance' && this.dancePlayer?.meta && now<this.behavior.until && this.microMotion){
         this.danceWasPlaying=true;
-        ctx.clearRect(0,0,w,h);
         const duration=this.dancePlayer.meta.duration,blend=root.WAIFU_DANCE.weight((now-this.behavior.start)/1000,duration);
         const idle=this.sprites.get('idle');
-        if(idle && blend<1){ctx.save();ctx.globalAlpha=1-blend;ctx.drawImage(idle,w*.055,h*.04,w*.89,h*.93);ctx.restore();}
-        if(this.dancePlayer.draw(ctx,this.behavior,now,w*.055,h*.04,w*.89,h*.93))return;
-        this.behavior=null;console.warn('Dance buffering failed; returning to idle');
-      }else if(this.danceWasPlaying){this.dancePlayer?.release();this.danceWasPlaying=false;}
+        // Do not clear the last complete frame until the next atlas page is ready.
+        this.dancePlayer.draw(ctx,this.behavior,now,w*.055,h*.04,w*.89,h*.93,()=>{
+          ctx.clearRect(0,0,w,h);
+          if(idle && blend<1){ctx.save();ctx.globalAlpha=1-blend;ctx.drawImage(idle,w*.055,h*.04,w*.89,h*.93);ctx.restore();}
+        });
+        return;
+      }else if(this.danceWasPlaying && !walking){this.dancePlayer?.release();this.danceWasPlaying=false;}
 
-      if(this.microMotion&&this.behavior?.id==='garden'&&now<this.behavior.until&&this.sprites.has('garden')){
+      if(!walking&&this.microMotion&&this.behavior?.id==='garden'&&now<this.behavior.until&&this.sprites.has('garden')){
         this.canvas.style.transform='';this.lastCanvasTransform='';
         this.drawGardenFrame(now);return;
       }
 
       const frame = this.resolveActiveFrame(now);
+      const staffImpact = frame.key === "staffStamp_1";
+      if (staffImpact && !this.staffImpactActive) this.torsoImpact = { at: now, strength: 1 };
+      this.staffImpactActive = staffImpact;
       const activeImg = this.sprites.get(frame.key) || this.sprites.get("idle");
       if (!activeImg) return;
       ctx.clearRect(0, 0, w, h);
@@ -684,15 +871,6 @@
       const t = (now - this.startTime) * 0.001;
 
       if (this.microMotion) {
-        // Continuous stride phase integration prevents pops when starting/stopping a stroll
-        if (this.walkAmount > 0.01) {
-          this.walkSpeed += (this.targetWalkSpeed - this.walkSpeed) * (1 - Math.exp(-10 * dt));
-          const cyclesPerSecond = clamp(.78 + this.walkSpeed / this.displayHeight * .5, .8, 1.35);
-          this.walkPhase += dt * Math.PI * 2 * cyclesPerSecond;
-        } else {
-          this.walkPhase = 0;
-        }
-
         // Smooth C-infinity pose targets blended across state switches at 60fps
         let targetBodyRot = 0;
         let targetBodyY = 0;
@@ -709,6 +887,10 @@
           targetBodyRot += this.walkDir * (0.005 + stepArc * 0.003) * walkEase;
           
           
+        } else if (this.conversationMode) {
+          // Listening and speaking share a stable silhouette. Use a tiny weight shift
+          // with the feet anchored instead of the idle, wave, or celebrate bounce.
+          targetBodyRot = Math.sin(t * 1.25) * .003;
         } else {
           switch (this.currentPose) {
             case "wave": {
@@ -750,7 +932,7 @@
               break;
             }
           }
-          targetBodyRot += this.lookX * 0.022;
+          if (this.modelKey !== "demon_queen") targetBodyRot += this.lookX * 0.022;
         }
 
         const poseLerp = 1 - Math.exp(-14 * dt);
@@ -779,10 +961,13 @@
       }
 
       // Subtle 2.5D perspective depth tilt on canvas card when enabled (high precision, zero CSS transition fighting rAF)
-      if (this.microMotion && this.depth25D && this.walkAmount < .12) {
-        const tiltY = (this.lookX * 3.0 + clamp(this.smoothDragLag * 0.4, -10, 10)).toFixed(3);
-        const tiltX = (-this.lookY * 2.0).toFixed(3);
-        const hoverScale = (1 + this.hoverBoost * 0.028).toFixed(5);
+      // Keep her fine outline and facial details at native canvas scale.
+      if (!this.dragging) this.dragDepth += (1 - this.dragDepth) * lerpFactor;
+      const depthWeight = this.dragDepth * clamp(1 - this.walkAmount / .12, 0, 1);
+      if (!this.conversationMode && this.modelKey !== "demon_queen" && this.microMotion && this.depth25D && depthWeight > .001) {
+        const tiltY = (this.lookX * 3.0 * depthWeight).toFixed(3);
+        const tiltX = (-this.lookY * 2.0 * depthWeight).toFixed(3);
+        const hoverScale = (1 + this.hoverBoost * 0.028 * depthWeight).toFixed(5);
         const nextTransform = `perspective(560px) rotateY(${tiltY}deg) rotateX(${tiltX}deg) scale(${hoverScale})`;
         if (nextTransform !== this.lastCanvasTransform) {
           this.lastCanvasTransform = nextTransform;
@@ -796,6 +981,49 @@
       if(this.microMotion && this.walkAmount<0.1){
         const motion=root.WAIFU_SHARED.behaviorMotion?.(this.behavior,now);
         if(motion){translateX+=motion.x*drawW;translateY+=motion.y*drawH;rotRad+=motion.roll+motion.bend*.15;scaleX*=1-Math.abs(motion.turn)*.12;}
+        if (this.modelKey === "demon_queen" && this.behavior?.id === "staffStamp" && frame.key === "staffStamp_1") {
+          const impact = clamp((now - this.behavior.start - 460) / 190, 0, 1);
+          rotRad += Math.sin(impact * Math.PI) * .025;
+        }
+        if(this.voiceAction && now < this.voiceAction.until){
+          const t=(now-this.voiceAction.start)/1000, dur=Math.max(0.1,this.voiceAction.duration/1000);
+          const act=this.voiceAction.name;
+          const gestureWeight=Math.sin(Math.PI*clamp(t/dur,0,1)) * this.voiceAction.intensity;
+          const accent=this.modelKey==='gothic_red'?1.35:this.modelKey==='demon_queen'?.7:1;
+          if(act==='tilt'){
+            rotRad+=.032*gestureWeight*accent;
+          }else if(act==='lean_in'){
+            rotRad-=.026*gestureWeight;
+          }else if(act==='chuckle'){
+            const pulse=Math.sin(t*9)*gestureWeight*accent;
+            rotRad+=pulse*.004;
+          }else if(act==='regal_lift'){
+            rotRad-=gestureWeight*.018;
+          }else if(act==='nod'){
+            const nod=Math.sin(Math.PI*clamp(t/dur,0,1))**2;
+            rotRad+=nod*.017*accent;
+          }else if(act==='head_shake'){
+            translateX+=Math.sin(t/dur*Math.PI*4)*gestureWeight*drawW*.006*accent;
+          }else if(act==='turn_away'){
+            scaleX*=0.86;
+            translateX+=(this.modelKey==='gothic_red'?-9:9);
+            rotRad+=0.04;
+          }else if(act==='bow'){
+            const u=Math.sin(Math.min(1,t/dur)*Math.PI);
+            rotRad+=u*.070;
+          }else if(act==='stretch'){
+            const u=Math.sin(Math.min(1,t/dur)*Math.PI);
+            rotRad+=Math.sin(t*2)*.028*u;
+          }else if(act==='wave' && this.modelKey==='demon_queen'){
+            // Her greeting is a measured inclination. The staff stays planted.
+            rotRad+=.025*gestureWeight;
+          }else if(act==='jump'){
+            const phase=clamp(t/dur,0,1);
+            if(phase<.18)translateY+=Math.sin(phase/.18*Math.PI)*drawH*.008;
+            else if(phase<.7)translateY-=Math.sin((phase-.18)/.52*Math.PI)*drawH*.065;
+            else translateY+=Math.sin((phase-.7)/.3*Math.PI)*drawH*.006;
+          }
+        }
       }
 
       const regX = (frame.offsetX / 460) * drawW;
@@ -812,14 +1040,26 @@
       ctx.translate(pivotX + translateX + regX, pivotY + translateY + regY);
       ctx.rotate(rotRad);
       ctx.scale(frame.flipX ? -scaleX : scaleX, scaleY);
+      const wingFlare = this.voiceAction?.name === "wing_flare" && now < this.voiceAction.until
+        ? this.voiceAction : this.behavior?.id === "wingFlare" ? this.behavior : null;
       if (frame.key === "wave" && this.microMotion && (this.modelKey === "gothic_red" || this.modelKey === "crimson")) {
         this.drawCrimsonWave(ctx, activeImg, drawW, drawH, now);
       } else {
-        ctx.drawImage(activeImg, -drawW * 0.5, -drawH, drawW, drawH);
+        const age = (now - (this.torsoImpact?.at ?? -Infinity)) / 1000;
+        const torsoPose = frame.key === "idle" || frame.key === "idle_blink" || staffImpact;
+        if (this.microMotion && !this.reducedMotion?.matches && this.modelKey === "demon_queen" &&
+            frame.key === "idle" && wingFlare && now < wingFlare.until) {
+          this.drawDemonWingFlare(ctx, activeImg, drawW, drawH, now, wingFlare);
+        } else if (this.microMotion && !this.reducedMotion?.matches && torsoPose && age >= 0 && age < .38) {
+          this.drawTorsoFollowThrough(ctx, activeImg, drawW, drawH, age, this.torsoImpact.strength);
+        } else {
+          ctx.drawImage(activeImg, -drawW * 0.5, -drawH, drawW, drawH);
+        }
       }
+      if (frame.blink > 0) this.drawDemonBlink(ctx, drawW, drawH, frame.blink);
 
       // Expressive 60fps eyeball gaze tracking inside exact pixel-clipped eye sockets
-      if (this.modelKey === "seraphina" && frame.key === "idle" && this.microMotion && (Math.abs(this.eyeX) > 0.02 || Math.abs(this.eyeY) > 0.02)) {
+      if (frame.key === "idle" && !frame.blink && this.microMotion && (Math.abs(this.eyeX) > 0.02 || Math.abs(this.eyeY) > 0.02)) {
         const rig = this.getEyeRig(frame.key, activeImg);
         if (rig) {
           if (!this.eyeScratchCanvas) {
@@ -828,8 +1068,9 @@
           }
           const eCtx = this.eyeScratchCtx;
           if (eCtx) {
-            const ox = (frame.flipX ? -1 : 1) * this.eyeX * 7.8;
-            const oy = this.eyeY * 4.4;
+            const redEyes = Boolean(RED_EYE_ROIS[this.modelKey]);
+            const ox = (frame.flipX ? -1 : 1) * this.eyeX * (redEyes ? 5 : 7.8);
+            const oy = this.eyeY * (redEyes ? 2.5 : 4.4);
             for (const eye of rig) {
               eCtx.clearRect(0, 0, eye.w, eye.h);
               eCtx.globalCompositeOperation = "source-over";
@@ -849,10 +1090,221 @@
         }
       }
 
+      // 2D Cheek Blush Overlay in face coordinate space
+      if (this.blushWeight > 0.02 && this.modelKey !== "demon_queen") {
+        const crimson = this.modelKey === "gothic_red" || this.modelKey === "crimson";
+        const alpha = clamp(this.blushWeight * 0.65, 0, 0.7);
+        const cheekY = -drawH + ((crimson ? 205 : 159) / 600) * drawH;
+        const leftCheekX = -drawW * 0.5 + ((crimson ? 185 : 180) / 460) * drawW;
+        const rightCheekX = -drawW * 0.5 + ((crimson ? 275 : 280) / 460) * drawW;
+        const rW = (18 / 460) * drawW;
+        const rH = (12 / 600) * drawH;
+        const color = crimson ? "rgba(225, 45, 75," : "rgba(235, 70, 110,";
+
+        for (const cx of [leftCheekX, rightCheekX]) {
+          ctx.save();
+          const grad = ctx.createRadialGradient(cx, cheekY, 0, cx, cheekY, rW);
+          grad.addColorStop(0, color + alpha + ")");
+          grad.addColorStop(0.5, color + (alpha * 0.5) + ")");
+          grad.addColorStop(1, color + "0)");
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.ellipse(cx, cheekY, rW, rH, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      if (this.conversationMode || this.speechMouthOpen > .055) {
+        this.drawSpeechMouth(ctx, drawW, drawH, frame.key, activeImg);
+      }
+
+      ctx.restore();
+    }
+
+    drawSpeechMouth(ctx, width, height, pose, sprite) {
+      const art = SPEECH_ART[this.modelKey === "crimson" ? "gothic_red" : this.modelKey];
+      if (!art) return;
+      const resting = pose === "idle" || pose === "idle_blink";
+      const target = resting ? art.idle : (pose === "wave" || pose === "wave_alt") ? art.open :
+        pose === "celebrate" ? art.victory : null;
+      if (!target) return;
+      const openness = Math.round(clamp(this.speechMouthOpen, 0, 1) * 12);
+      if (resting && !openness) return;
+
+      const cache = this.speechPlates ??= new Map();
+      const key = `${pose}:${openness}`;
+      let plate = cache.get(key);
+      if (!plate) {
+        plate = this.createSpeechPlate(art, sprite, target, openness / 12);
+        if (!plate) return;
+        cache.set(key, plate);
+      }
+      const [x, y] = target;
+      ctx.drawImage(plate,
+        (x - art.width / 2 - 230) * width / 460, (y - Math.floor(art.height / 2) - 600) * height / 600,
+        art.width * width / 460, art.height * height / 600);
+    }
+
+    createSpeechPlate(art, sprite, target, opening) {
+      const { width, height } = art;
+      const plate = createOffscreenCanvas(width, height);
+      const layer = plate?.getContext("2d");
+      const closed = this.sprites.get("idle");
+      const open = art.open && this.sprites.get("wave");
+      if (!layer || !closed || (art.open && !open)) return null;
+      const middle = Math.floor(height / 2);
+
+      if (open) {
+        const [closedX, closedY] = art.idle;
+        layer.drawImage(closed, closedX - width / 2, closedY - middle, width, height, 0, 0, width, height);
+        if (opening > 0) {
+          const [openX, openY] = art.open;
+          const drawnHeight = height * (.33 + opening * .53);
+          layer.globalAlpha = Math.min(1, opening * 4);
+          layer.drawImage(open, openX - width / 2, openY - middle, width, height,
+            0, middle - middle * drawnHeight / height, width, drawnHeight);
+          layer.globalAlpha = 1;
+        }
+      } else {
+        const [x, y] = target;
+        const left = x - width / 2, top = y - middle;
+        const upper = middle - 5, lips = 10, lower = height - upper - lips;
+        const elongation = opening * 4;
+        layer.drawImage(sprite, left, top, width, upper, 0, 0, width, upper);
+        layer.drawImage(sprite, left, top + upper, width, lips, 0, upper, width, lips + elongation);
+        layer.drawImage(sprite, left, top + upper + lips, width, lower, 0, upper + lips + elongation, width, lower - elongation);
+        if (opening > .15) {
+          // Keep her painted frown as the upper lip. A warm, shaded opening and
+          // a moving lower edge read as the lip separating at speaking sizes.
+          const center = width / 2, cornerY = middle + 2;
+          const aperture = (opening - .15) * 7;
+          const inner = layer.createLinearGradient(0, middle - 2, 0, cornerY + aperture);
+          inner.addColorStop(0, "#783e49");
+          inner.addColorStop(.5, "#a45b66");
+          inner.addColorStop(1, "#d58c91");
+          layer.fillStyle = inner;
+          layer.beginPath();
+          layer.moveTo(center - 8, cornerY);
+          layer.quadraticCurveTo(center, middle - 5, center + 8, cornerY);
+          layer.quadraticCurveTo(center, middle - 5 + aperture * 2, center - 8, cornerY);
+          layer.fill();
+        }
+      }
+
+      // Taper the skin patch to the original face at every edge.
+      layer.globalCompositeOperation = "destination-in";
+      for (const [axisX, axisY, extent] of [[width, 0, width], [0, height, height]]) {
+        const mask = layer.createLinearGradient(0, 0, axisX, axisY);
+        mask.addColorStop(0, "transparent");
+        mask.addColorStop(4 / extent, "black");
+        mask.addColorStop(1 - 4 / extent, "black");
+        mask.addColorStop(1, "transparent");
+        layer.fillStyle = mask;
+        layer.fillRect(0, 0, width, height);
+      }
+      return plate;
+    }
+
+    drawDemonWingFlare(ctx, sprite, width, height, now, motion) {
+      const progress = clamp((now - motion.start) / (motion.until - motion.start), 0, 1);
+      const openness = Math.round(12 * Math.sin(Math.PI * progress) ** 2);
+      if (this.demonWingSource !== sprite) {
+        this.demonWingSource = sprite;
+        this.demonWingFrames = new Map();
+      }
+      let frame = this.demonWingFrames.get(openness);
+      if (openness && !frame) {
+        frame = createOffscreenCanvas(460, 600);
+        const layer = frame?.getContext("2d");
+        if (layer) {
+          layer.drawImage(sprite, 0, 0, 460, 600);
+          // The outer bands contain only wings below the staff head. Keep their inner edges anchored.
+          for (let y = 252; y < 447; y++) {
+            const spread = openness * Math.sin(Math.PI * (y - 252) / 195) ** 2;
+            layer.clearRect(0, y, 72, 1);
+            layer.clearRect(382, y, 78, 1);
+            layer.drawImage(sprite, 0, y, 72, 1, -spread, y, 72 + spread, 1);
+            layer.drawImage(sprite, 382, y, 78, 1, 382, y, 78 + spread, 1);
+          }
+          this.demonWingFrames.set(openness, frame);
+        } else {
+          frame = null;
+        }
+      }
+      ctx.drawImage(frame || sprite, -width * .5, -height, width, height);
+    }
+
+    drawTorsoFollowThrough(ctx, sprite, width, height, age, strength) {
+      const armored = this.modelKey === "demon_queen";
+      const top = armored ? .48 : this.modelKey === "gothic_red" ? .46 : .41;
+      const bottom = armored ? .64 : top + .16;
+      const decay = Math.exp(-(armored ? 15 : 10) * age);
+      const settle = 1 - clamp((age - .26) / .12, 0, 1);
+      const displacement = height * (armored ? .0035 : .007) * strength *
+        Math.sin(age * (armored ? 39 : 31)) * decay * settle;
+      const left = -width * .5;
+      const drawBand = (from, to, startOffset = 0, endOffset = 0) => {
+        ctx.drawImage(sprite, 0, from * sprite.height, sprite.width, (to - from) * sprite.height,
+          left, (from - 1) * height + startOffset, width, (to - from) * height + endOffset - startOffset);
+      };
+      drawBand(0, top);
+      const bands = 8;
+      let offset = 0;
+      for (let index = 0; index < bands; index++) {
+        const from = index / bands;
+        const to = (index + 1) / bands;
+        const nextOffset = displacement * Math.sin(Math.PI * to) ** 2;
+        drawBand(top + (bottom - top) * from, top + (bottom - top) * to, offset, nextOffset);
+        offset = nextOffset;
+      }
+      drawBand(bottom, 1);
+    }
+
+    drawDemonBlink(ctx, width, height, closure) {
+      ctx.save();
+      ctx.translate(-width * .5, -height);
+      ctx.scale(width / 460, height / 600);
+      // Mirror the eyelid shape about the nose, keeping the brows and face on the idle sprite.
+      for (const side of [1, -1]) {
+        ctx.save();
+        ctx.translate(220, 0);
+        ctx.scale(side, 1);
+        ctx.translate(-220, 0);
+        ctx.beginPath();
+        ctx.moveTo(146, 209);
+        ctx.bezierCurveTo(166, 216, 199, 217, 213, 229);
+        ctx.bezierCurveTo(211, 249, 183, 256, 164, 245);
+        ctx.quadraticCurveTo(150, 235, 146, 209);
+        ctx.clip();
+        const lidY = 211 + closure * 33;
+        const skin = ctx.createLinearGradient(0, 210, 0, 250);
+        skin.addColorStop(0, "#eeb5a6");
+        skin.addColorStop(1, "#ffdac4");
+        ctx.fillStyle = skin;
+        ctx.beginPath();
+        ctx.moveTo(141, 205);
+        ctx.lineTo(216, 205);
+        ctx.lineTo(216, lidY - 3);
+        ctx.quadraticCurveTo(182, lidY + 21 * closure, 141, lidY - 8);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = "#422122";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(151, lidY - 5);
+        ctx.quadraticCurveTo(179, lidY + 10 * closure, 210, lidY - 3);
+        ctx.stroke();
+        ctx.restore();
+      }
       ctx.restore();
     }
 
     drawGardenFrame(now) {
+      if (this.modelKey === "demon_queen") {
+        this.drawDemonGarden(now);
+        return;
+      }
       const ctx=this.ctx,w=this.canvas.width,h=this.canvas.height,t=Math.max(0,(now-this.behavior.start)/1000);
       const state=root.WAIFU_SHARED.gardenState(t),crimson=this.modelKey==='gothic_red';
       const top=crimson?70:46,foot=crimson?1351:1391,center=crimson?570:600;
@@ -892,6 +1344,55 @@
       if(state.look>0&&idle){const fit=(foot-top)/558;ctx.save();ctx.globalAlpha=state.look;ctx.drawImage(idle,center-(crimson?226:249)*fit,foot-583*fit,460*fit,600*fit);ctx.restore();}
       ctx.restore();
       this.gardenFrame={nozzle,soil,angle,state,scale};
+    }
+
+    drawDemonGarden(now) {
+      const { ctx, canvas } = this;
+      const elapsed = Math.max(0, (now - this.behavior.start) / 1000);
+      const state = root.WAIFU_SHARED.gardenState(elapsed);
+      const scale = Math.min(canvas.width * 0.89 / 460, canvas.height * 0.93 / 600);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.save();
+      ctx.translate((canvas.width - 460 * scale) / 2, canvas.height * 0.97 - 600 * scale);
+      ctx.scale(scale, scale);
+      ctx.save();
+      ctx.globalAlpha = 1 - state.look;
+      ctx.drawImage(this.sprites.get("garden"), 0, 0);
+      ctx.restore();
+      const idle = this.sprites.get("idle");
+      if (idle && state.look > 0) {
+        ctx.globalAlpha = state.look;
+        ctx.drawImage(idle, 0, 0);
+      }
+      ctx.globalAlpha = state.pot;
+      ctx.fillStyle = "#a75948";
+      ctx.beginPath();
+      ctx.moveTo(345, 518); ctx.lineTo(427, 518); ctx.lineTo(416, 578); ctx.lineTo(356, 578);
+      ctx.fill();
+      ctx.fillStyle = "#483024";
+      ctx.beginPath(); ctx.ellipse(386, 518, 41, 9, 0, 0, Math.PI * 2); ctx.fill();
+      if (state.watering) {
+        ctx.globalAlpha = state.pour * (0.75 + 0.15 * Math.sin(elapsed * 16));
+        ctx.strokeStyle = "#91d6fb";
+        ctx.lineWidth = 3;
+        for (const offset of [-5, 0, 5]) {
+          ctx.beginPath(); ctx.moveTo(386, 449 + offset);
+          ctx.quadraticCurveTo(407 + offset, 465, 386 + offset, 518); ctx.stroke();
+        }
+      }
+      if (state.growth > 0) {
+        const height = 87 * state.growth;
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = "#5a9558"; ctx.lineWidth = 5;
+        ctx.beginPath(); ctx.moveTo(386, 518); ctx.lineTo(386, 518 - height); ctx.stroke();
+        ctx.fillStyle = "#84b66c";
+        for (const side of [-1, 1]) {
+          ctx.beginPath(); ctx.ellipse(386 + side * height * .19, 518 - height * .48, height * .22, height * .09, side * -.55, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.fillStyle = "#d95383";
+        ctx.beginPath(); ctx.arc(386, 518 - height, height * .15, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
     }
 
     drawCrimsonWave(ctx, image, width, height, now) {

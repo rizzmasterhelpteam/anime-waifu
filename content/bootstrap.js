@@ -11,7 +11,7 @@
     !(settings.hiddenDomains || []).some(d => String(d).toLowerCase() === location.hostname.toLowerCase());
   async function ensureRuntime() {
     if (!eligible() || document.hidden || loading) return;
-    const mode = settings.renderMode === "2d" ? "2d" : "3d";
+    const mode = window.WAIFU_SHARED?.ENABLE_3D_MODELS && settings.renderMode === "3d" ? "3d" : "2d";
     if (loadedMode === "3d" || loadedMode === mode) return;
     loading = chrome.runtime.sendMessage({ type: "ENSURE_COMPANION", mode, retry: forceRetry });
     try {
@@ -27,7 +27,7 @@
       }
     } finally {
       loading = null;
-      if (loadedMode === "2d" && settings.renderMode === "3d") ensureRuntime();
+      if (loadedMode === "2d" && window.WAIFU_SHARED?.ENABLE_3D_MODELS && settings.renderMode === "3d") ensureRuntime();
     }
   }
   window.__waifuBootstrap = () => { loadedMode = null; retries = 0; forceRetry = true; return ensureRuntime(); };

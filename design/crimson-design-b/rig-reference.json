@@ -1,0 +1,310 @@
+{
+  "sourceSha256": "92519f603d9b81f5f05acfe96be2864248b74fcdfa5bdc0748723eeb1ad98a04",
+  "humanoidRestPositions": {
+    "hips": [
+      0.0,
+      0.6863682,
+      0.00357606518
+    ],
+    "spine": [
+      -5.10832934e-32,
+      0.7284007183433987,
+      0.01368035270729228
+    ],
+    "chest": [
+      1.7302729999999948e-17,
+      0.8196267647324286,
+      0.016142236211965096
+    ],
+    "upperChest": [
+      -7.672003400000052e-18,
+      0.9065186652632021,
+      0.004319248448930592
+    ],
+    "neck": [
+      -8.605147340000005e-17,
+      1.0133043043894778,
+      -0.026642708541862334
+    ],
+    "head": [
+      1.9025287994852662e-10,
+      1.0705505290071522,
+      -0.019327808314467516
+    ],
+    "leftEye": [
+      0.013908267783583967,
+      1.1209149089639088,
+      -0.0016137923734651956
+    ],
+    "rightEye": [
+      -0.013908260701414866,
+      1.1209149075388796,
+      -0.0016137837069399724
+    ],
+    "leftUpperLeg": [
+      0.06155988,
+      0.654261828999166,
+      0.0006247165376282453
+    ],
+    "leftLowerLeg": [
+      0.061559868824129095,
+      0.3816167116605244,
+      -0.005014134994510949
+    ],
+    "leftFoot": [
+      0.061559868824129095,
+      0.07892885188456517,
+      -0.023441364874749383
+    ],
+    "leftToes": [
+      0.061559868824129095,
+      0.03299954673441845,
+      0.05718443186300933
+    ],
+    "rightUpperLeg": [
+      -0.06155988,
+      0.654261828999166,
+      0.0006247165376282453
+    ],
+    "rightLowerLeg": [
+      -0.061559868824129095,
+      0.3816167116605244,
+      -0.005014134994510949
+    ],
+    "rightFoot": [
+      -0.061559868824129095,
+      0.07892885188456517,
+      -0.023441364874749383
+    ],
+    "rightToes": [
+      -0.061559868824129095,
+      0.03299954673441845,
+      0.05718443186300933
+    ],
+    "leftShoulder": [
+      0.017868444299999994,
+      0.9918305599806914,
+      -0.019872179430238248
+    ],
+    "leftUpperArm": [
+      0.08101619000829542,
+      0.982739651559422,
+      -0.01987222136370671
+    ],
+    "leftLowerArm": [
+      0.257353819703715,
+      0.9827396443644101,
+      -0.019872214532138267
+    ],
+    "leftHand": [
+      0.41827321942570905,
+      0.9827416655544945,
+      -0.01985922161927311
+    ],
+    "rightShoulder": [
+      -0.017868444300000008,
+      0.9918305599806914,
+      -0.019872179430238248
+    ],
+    "rightUpperArm": [
+      -0.08101619000829544,
+      0.982739651559422,
+      -0.01987222136370671
+    ],
+    "rightLowerArm": [
+      -0.25735381970371507,
+      0.9827396443644101,
+      -0.019872214532138267
+    ],
+    "rightHand": [
+      -0.41827321942570905,
+      0.9827416655544945,
+      -0.01985922161927311
+    ],
+    "leftThumbMetacarpal": [
+      0.42086623023145475,
+      0.9752232558183425,
+      -0.007867421218079514
+    ],
+    "leftThumbProximal": [
+      0.4468956044562191,
+      0.973673847749098,
+      0.014865970238156815
+    ],
+    "leftThumbDistal": [
+      0.46349882938277165,
+      0.9729448834573509,
+      0.02812469930358648
+    ],
+    "leftIndexProximal": [
+      0.4664574948079295,
+      0.9882857286411327,
+      -0.005092896710145256
+    ],
+    "leftIndexIntermediate": [
+      0.4909330558245115,
+      0.988285729075554,
+      -0.005578350499713475
+    ],
+    "leftIndexDistal": [
+      0.5059875248667628,
+      0.9878414321403287,
+      -0.006171039171110902
+    ],
+    "leftMiddleProximal": [
+      0.46711388922011876,
+      0.9882857291664272,
+      -0.018321522095387188
+    ],
+    "leftMiddleIntermediate": [
+      0.4943817326730202,
+      0.9882857282569929,
+      -0.01832152193228225
+    ],
+    "leftMiddleDistal": [
+      0.5112039813439638,
+      0.988285727695939,
+      -0.018321521831658534
+    ],
+    "leftRingProximal": [
+      0.46655754123290877,
+      0.9882857296708086,
+      -0.030066720049849706
+    ],
+    "leftRingIntermediate": [
+      0.4918519344892188,
+      0.988285728827192,
+      -0.030066704997387547
+    ],
+    "leftRingDistal": [
+      0.5064492609640056,
+      0.9882857283403441,
+      -0.030066719811233975
+    ],
+    "leftLittleProximal": [
+      0.46323309225044407,
+      0.9882857302660356,
+      -0.04177623546995499
+    ],
+    "leftLittleIntermediate": [
+      0.48636982721048094,
+      0.9882857294943809,
+      -0.04177621670510866
+    ],
+    "leftLittleDistal": [
+      0.4997043398874488,
+      0.9882857290496493,
+      -0.04177620917476594
+    ],
+    "rightThumbMetacarpal": [
+      -0.42086623023145475,
+      0.9752232558183425,
+      -0.007867421218079514
+    ],
+    "rightThumbProximal": [
+      -0.4468956044562191,
+      0.973673847749098,
+      0.014865970238156815
+    ],
+    "rightThumbDistal": [
+      -0.46349882938277165,
+      0.9729448834573509,
+      0.02812469930358648
+    ],
+    "rightIndexProximal": [
+      -0.4664574948079295,
+      0.9882857286411327,
+      -0.005092896710145256
+    ],
+    "rightIndexIntermediate": [
+      -0.4909330558245115,
+      0.988285729075554,
+      -0.005578350499713475
+    ],
+    "rightIndexDistal": [
+      -0.5059875248667628,
+      0.9878414321403287,
+      -0.006171039171110902
+    ],
+    "rightMiddleProximal": [
+      -0.46711388922011876,
+      0.9882857291664272,
+      -0.018321522095387188
+    ],
+    "rightMiddleIntermediate": [
+      -0.4943817326730202,
+      0.9882857282569929,
+      -0.01832152193228225
+    ],
+    "rightMiddleDistal": [
+      -0.5112039813439638,
+      0.988285727695939,
+      -0.018321521831658534
+    ],
+    "rightRingProximal": [
+      -0.46655754123290877,
+      0.9882857296708086,
+      -0.030066720049849706
+    ],
+    "rightRingIntermediate": [
+      -0.4918519344892188,
+      0.988285728827192,
+      -0.030066704997387547
+    ],
+    "rightRingDistal": [
+      -0.5064492609640056,
+      0.9882857283403441,
+      -0.030066719811233975
+    ],
+    "rightLittleProximal": [
+      -0.46323309225044407,
+      0.9882857302660356,
+      -0.04177623546995499
+    ],
+    "rightLittleIntermediate": [
+      -0.48636982721048094,
+      0.9882857294943809,
+      -0.04177621670510866
+    ],
+    "rightLittleDistal": [
+      -0.4997043398874488,
+      0.9882857290496493,
+      -0.04177620917476594
+    ]
+  },
+  "protectedAssets": {
+    "assets/models/seraphina.vrm": "209490ed059bb00e1edec587e040cc5096e8298e21229b9a209b266916c6af87",
+    "assets/sprites/celebrate.png": "4de013ffc6b7aa8ea981623c58429af1c424fbfaad291041c1ad7707f40e5366",
+    "assets/sprites/garden.png": "167833d626fa75d1c8978044a36317d1636b927535cbe694013e227b8f27da77",
+    "assets/sprites/idle.png": "7c764baf2679205d69372b3ca2798a109923cf90fb431b3c652a3f86ce3d3497",
+    "assets/sprites/idle_blink.png": "b70a3aaf10f5ae543b2c30f3325fc5fef60c00b98d2c2cdac47a0e9cb5690562",
+    "assets/sprites/tea.png": "7c981cc0a9237517cbe5b5d084c4c463967c7be2521ac5f49dc1309c1b89d927",
+    "assets/sprites/tea_sip.png": "171ef53c1120d051f82681f04ebe43ad6eb41734bcede5db25b6956c2e5f081e",
+    "assets/sprites/think.png": "6384d1a4c10b326ef2b22a8f8182f3a808b3d5ecfc9e8a63908e950a0913a541",
+    "assets/sprites/walk_contact_right.png": "42aca87641424c3902940fe886c4ffcd018d95e49de039c775dd5da7aeb55f37",
+    "assets/sprites/walk_left.png": "6437c3572d3a49b8384e1d7eb2b6532bb70f4d9b8c2628be0b1d794e5b6ca75d",
+    "assets/sprites/walk_pass_left.png": "07a4c0f7fb0d59a5a366f47ac18b442e5eb05980bc3675a535040398663c80df",
+    "assets/sprites/walk_pass_right.png": "4ee2440cc2357469e8947dd0df9449b1175bf554259147d6ce6c56ac0162eba7",
+    "assets/sprites/wave.png": "6f6bb20f875077eea9e2a6a95ac836f058de9d40061fc01d288779683151e0af",
+    "assets/sprites/wave_alt.png": "4b65dfb6761b98279b3eae053a44cfbac9cecb7c60bfc9f9d97728170d53627d",
+    "assets/sprites/crimson/celebrate.png": "87df92c818143819db0b635d7bf803c48422f1bc0fd4e15e46bd4526ff33b7a4",
+    "assets/sprites/crimson/garden.png": "a4f8feaf97ce7dfb5e840ddaa70ee8b412cfe0a3b849e583aa3aac87ea461efe",
+    "assets/sprites/crimson/idle.png": "3e0d6db219fba325282c8e02f7cb0d5b332f059addc141eb9206dfbb7bbb2007",
+    "assets/sprites/crimson/idle_blink.png": "31468e5c7da3ecc414ca9107ddff289dd64acd46f13e89c9ee68c9978ab8fcc7",
+    "assets/sprites/crimson/tea.png": "0d2c048244c1ad3e1f286cf753d9d435d64650c932dcc46fb59f5bd5511d024e",
+    "assets/sprites/crimson/tea_sip.png": "73f66abcb2baed1f83a64516179a7802ca1cb4052cf2ece14955f2ef472c7dc2",
+    "assets/sprites/crimson/think.png": "df7a97b3170e6715ee8348a219c22d3e380ab2039ce982f5714789f28cb0ab51",
+    "assets/sprites/crimson/walk_contact_right.png": "f88e9cf5912499edcc42a31037d7d3f57d5baaf021567624f6133e287db97584",
+    "assets/sprites/crimson/walk_left.png": "a648b93c0d7b1ade4f2d1c6d27c59bd19f24c6b7979aaeb016082bbe002b125a",
+    "assets/sprites/crimson/walk_pass_left.png": "20b5eef6de53b6e56c9ad2eb2da3eec40f935c8d730fad3437804ae61a9c4641",
+    "assets/sprites/crimson/walk_pass_right.png": "a3c1f20e54a7f4b0e4df704f4e51cc0c301398cdd713203352bfc85317be58ea",
+    "assets/sprites/crimson/wave.png": "46c0d4105accc98157aefca989302ba86273da89af3059ff1beb9a5f018b4fb2",
+    "assets/sprites/crimson/wave_alt.png": "aa8171172a2776c52bda7b7c48dc3ae2962cfabe54cb63c43195aafbb2646e22",
+    "assets/animations/gothic_red/authored-actions.glb": "7c0df7c8a525841b85bbbe2ded881637837fab52d084d91847d537b3a563d71e",
+    "assets/animations/gothic_red/dance-natural.glb": "6198483d00ae85574e81498dfd27d7743e45b7106bb56c299f3156d5e80d6ec6",
+    "assets/animations/gothic_red/voice-actions.glb": "005516fc2b56726b352d0195bcfd2d7bfd6115b0f409a8628d743cc5e76de5dd",
+    "assets/animations/seraphina/authored-actions.glb": "b49dd60d368b7554d5e1f5a3d45ae4abf6cd4e7082de1fb5890afe39cba628a9",
+    "assets/animations/seraphina/dance-natural.glb": "91c3e12de373207ff7dc0884f3300b156289c3ca8c78156f3b391733c10de839",
+    "assets/animations/seraphina/voice-actions.glb": "5c2b758e57a95493b4f478841a52f3a8b6316e1c3ac47ebfacc9f637c85bb685"
+  }
+}

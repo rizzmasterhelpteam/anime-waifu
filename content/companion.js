@@ -26,6 +26,66 @@
   let behaviorProp = null;
   let gardenSequence=null;
   let behaviorPropTimer = null;
+
+  const VoiceActionCtrlClass = window.WAIFU_VOICE_ACTIONS?.VoiceActionController || globalThis.WAIFU_VOICE_ACTIONS?.VoiceActionController;
+  const voiceActionController = VoiceActionCtrlClass ? new VoiceActionCtrlClass() : {
+    voiceSessionActive: false,
+    setVoiceSessionActive(a){this.voiceSessionActive=Boolean(a);},
+    validate(){return {ok:false,error:'Voice actions catalog unavailable'};},
+    recordTrigger(){}
+  };
+  let activeVoiceAction = null;
+  let voiceControlsMotion = false;
+  function setVoiceMotionControl(state) {
+    const enabled = state === "on" || state === "starting" || state === "reconnecting";
+    if (enabled === voiceControlsMotion) return;
+    voiceControlsMotion = enabled;
+    animator?.setConversationMode?.(enabled);
+    if (enabled) {
+      stopStroll();
+      cancelDance();
+      clearTimeout(temporaryPoseTimer);
+      temporaryPose = null;
+      clearTimeout(behaviorPropTimer);
+      if (behaviorProp) behaviorProp.hidden = true;
+      if (animator) {
+        animator.behavior = null;
+        animator.setPose("idle", false);
+      }
+    } else {
+      voiceActionController.setVoiceSessionActive(false);
+      cancelActiveVoiceAction();
+      routine.defer(performance.now());
+      syncPose();
+    }
+  }
+  let activeVoiceExpressionTimer = null;
+  let activeVoiceActionTimer = null;
+
+  function cancelActiveVoiceAction() {
+    clearTimeout(activeVoiceExpressionTimer);
+    clearTimeout(activeVoiceActionTimer);
+    activeVoiceExpressionTimer = null;
+    activeVoiceActionTimer = null;
+    const hadAction = Boolean(activeVoiceAction);
+    activeVoiceAction = null;
+    if (animator) {
+      if (typeof animator.cancelVoiceAction === "function") {
+        animator.cancelVoiceAction();
+      } else {
+        animator.setExpression?.("neutral", 0);
+        animator.setPose?.("idle", false);
+      }
+    }
+    if (hadAction && hostEl) {
+      if (settings.poseMode === "auto") {
+        scheduleAutoBehavior();
+      } else {
+        syncPose();
+      }
+    }
+  }
+
   const HOST_ID = "seraphina-waifu-companion-host";
 
   let settings = { ...DEFAULT_SETTINGS };
@@ -37,6 +97,38 @@
   let bubbleEl = null;
   let bubbleTextEl = null;
   let toolbarEl = null;
+  let voiceButton = null;
+  let voiceSnapshot = { state: "off", revision: -1 };
+
+  function updateVoiceButton(state, notice) {
+    if (!voiceButton) return;
+    const active = state === "on" || state === "reconnecting";
+    const label = state === "reconnecting" ? "Voice reconnecting. Click to turn off." :
+      active ? "End voice call" : state === "starting" ? "Cancel voice connection" :
+      state === "permission" ? "Allow microphone access" :
+      state === "blocked" ? "Retry voice" : "Start voice conversation";
+    voiceButton.title = notice ? `${label} ${notice}` : label;
+    voiceButton.setAttribute("aria-label", label);
+    voiceButton.setAttribute("aria-pressed", String(active));
+    voiceButton.dataset.voiceState = state || "off";
+  }
+
+  function applyVoiceStatus(snapshot) {
+    if (!snapshot?.ok || snapshot.revision < voiceSnapshot.revision) return;
+    const changed = snapshot.intentId !== voiceSnapshot.intentId || snapshot.character !== voiceSnapshot.character;
+    const wasListening = voiceActionController.voiceSessionActive && !changed;
+    voiceSnapshot = snapshot;
+    if (changed) {
+      cancelActiveVoiceAction();
+      animator?.setMouthOpen?.(0);
+    }
+    updateVoiceButton(snapshot.state, snapshot.notice);
+    setVoiceMotionControl(snapshot.state);
+    voiceActionController.setVoiceSessionActive(
+      snapshot.state === "on" || (snapshot.state === "reconnecting" && wasListening),
+      snapshot.character || settings.activeModel, activeRenderMode
+    );
+  }
   let animator = null;
   let activeRenderMode = "3d";
   let activeModelVersion = 1;
@@ -57,13 +149,16 @@
   let isHovered = false;
   let temporaryPose = null;
   let isDragging = false;
+  let dragPointerId = null;
+  let dragWalking = false;
   let pointerMoved = false;
   let dragStartX = 0;
   let dragStartY = 0;
   let startRight = 24;
   let startBottom = 18;
-  let lastMoveX = 0;
-  let lastMoveY = 0;
+  let dragFacingOffsetX = 0;
+  let dragStepOffsetX = 0;
+  let dragStepOffsetY = 0;
   let smoothDragVy = 0;
   let lastMoveTime = 0;
   let smoothDragVx = 0;
@@ -120,7 +215,9 @@
     return Math.max(90, Math.min(Number(requested) || 280, 1000, window.innerHeight - 56, (window.innerWidth - 24) * 600 / 460));
   }
 
+  let sizePreviewSettleTimer;
   function resizeCompanion() {
+    clearTimeout(sizePreviewSettleTimer);
     animator?.resize(displaySize());
     applyPosition();
     alignToolbarInViewport();
@@ -141,8 +238,8 @@
   }
 
   function applyPosition() {
-    if (!wrapEl) return;
-    const pos = clampPosition(settings.position?.right ?? 24, settings.position?.bottom ?? 18, settings.sizePx);
+    if (!wrapEl || isStrolling || isDragging) return;
+    const pos = clampPosition(settings.position?.right ?? 24, settings.position?.bottom ?? 18, settings.sizePx, false);
     wrapEl.style.right = `${pos.right}px`;
     wrapEl.style.bottom = `${pos.bottom}px`;
     if (wrapEl.style.transform) {
@@ -179,6 +276,7 @@
 
   function syncPose() {
     if (!animator) return;
+    if (voiceControlsMotion) return;
     if(timer?.status==='running' || (settings.interactionFrequency==='quiet' && !animator.behavior?.manual)){
       if(animator.behavior?.id==='dance')cancelDance();
       animator.behavior=null;gardenSequence?.stop();
@@ -245,6 +343,9 @@
 
   function showBubble(text, durationMs = 4500) {
     if (!text || !bubbleEl || !bubbleTextEl || !settings.showBubbles || isFullscreenBlocked()) return;
+    if (bubbleEl.classList.contains("tab-alert") && bubbleEl.classList.contains("visible")) return;
+    bubbleEl.classList.remove("tab-alert", "expanded");
+    bubbleEl.querySelector(".tab-alert-actions")?.remove();
     promoteTopLayer();
     if (bubbleTimer) clearTimeout(bubbleTimer);
     lastBubbleShownAt = Date.now();
@@ -256,7 +357,45 @@
     scheduleMotionChatter(MOTION_CHATTER_INTERVAL_MS);
   }
 
+  function showTabAlert(text, alert) {
+    if (!bubbleEl || !bubbleTextEl || !settings.showBubbles || isFullscreenBlocked()) return;
+    if (bubbleTimer) clearTimeout(bubbleTimer);
+    const bubble = bubbleEl;
+    bubble.querySelector(".tab-alert-actions")?.remove();
+    bubble.classList.remove("expanded");
+    bubbleTextEl.textContent = [text, alert.title].filter(Boolean).join("\n");
+    const actions = document.createElement("div");
+    actions.className = "tab-alert-actions";
+    const button = (label, handler) => {
+      const control = document.createElement("button");
+      control.type = "button";
+      control.textContent = label;
+      control.addEventListener("click", handler);
+      return control;
+    };
+    const dismiss = () => {
+      bubble.classList.remove("visible", "tab-alert", "expanded");
+      actions.remove();
+    };
+    const expand = button("Read more", () => {
+      const expanded = bubble.classList.toggle("expanded");
+      expand.textContent = expanded ? "Show less" : "Read more";
+      expand.setAttribute("aria-expanded", String(expanded));
+    });
+    expand.setAttribute("aria-expanded", "false");
+    actions.append(expand, button("Open tab", async () => {
+      const result = await chrome.runtime.sendMessage({ type: "OPEN_WATCHED_TAB", tabId: alert.tabId }).catch(() => null);
+      if (result?.ok) dismiss();
+      else if (actions.isConnected) bubbleTextEl.textContent = result?.error || "That tab is unavailable.";
+    }), button("Dismiss", dismiss));
+    bubble.append(actions);
+    promoteTopLayer();
+    bubble.classList.add("visible", "tab-alert");
+    expand.hidden = bubbleTextEl.scrollHeight <= bubbleTextEl.clientHeight + 1;
+  }
+
   function triggerTemporaryPose(poseId, durationMs = 3600, quote = null) {
+    if(voiceControlsMotion){if(quote)showBubble(quote,durationMs);return;}
     if(settings.interactionFrequency==='quiet'){
       if(quote)showBubble(quote,durationMs);
       animator?.setPose('idle',false);return;
@@ -294,8 +433,16 @@
 
   // GPU sub-pixel translate3d glide shared by autonomous stroll & notification walks (zero per-frame layout reflow)
   function runSmoothStroll(deltaR, durationMs, options = {}) {
-    const startR = settings.position?.right ?? 24;
-    const startB = settings.position?.bottom ?? 18;
+    if (voiceControlsMotion) {
+      options.onInterrupt?.();
+      return false;
+    }
+    if (animator?.canWalk?.() === false) {
+      options.onInterrupt?.();
+      return false;
+    }
+    const { right: startR, bottom: startB } = clampPosition(
+      settings.position?.right ?? 24, settings.position?.bottom ?? 18, settings.sizePx);
     const deltaB=Number(options.deltaBottom)||0;
     const distance=Math.hypot(deltaR,deltaB);
     // Match screen travel to the authored stride instead of making a slow gait
@@ -316,6 +463,7 @@
     const step = (now) => {
       if (
         !isStrolling ||
+        animator?.canWalk?.() === false ||
         isDragging ||
         document.hidden ||
         (options.respectAutoMode && (isHovered || settings.poseMode !== "auto" || settings.interactionFrequency==='quiet' || timer?.status==='running' || !settings.autoStroll))
@@ -324,7 +472,7 @@
         if (typeof options.onInterrupt === "function") options.onInterrupt();
         return;
       }
-      const p = Math.min(1, (now - startTs) / durationMs);
+      const p = Math.max(0, Math.min(1, (now - startTs) / durationMs));
       // A short acceleration ramp leaves a steady walking pace through the middle of the trip.
       const ramp = 0.16;
       let ease, velocity;
@@ -365,6 +513,7 @@
     };
 
     strollRafId = requestAnimationFrame(step);
+    return true;
   }
 
   function startStroll() {
@@ -380,9 +529,9 @@
     const actualDeltaR=target.right-startR,deltaBottom=target.bottom-startB;
     const distance=Math.hypot(actualDeltaR,deltaBottom);
     if(distance<25)return false;
-    const durationMs=Math.max(1200,distance/(displaySize()*.48)*1000);
-    runSmoothStroll(actualDeltaR,durationMs,{deltaBottom,markIdle:true,respectAutoMode:true});
-    return true;
+    const stride = settings.activeModel === 'demon_queen' ? .68 : .48;
+    const durationMs=Math.max(1200,distance/(displaySize()*stride)*1000);
+    return runSmoothStroll(actualDeltaR,durationMs,{deltaBottom,markIdle:true,respectAutoMode:true});
   }
 
   function getDesiredMountRoot() {
@@ -486,15 +635,15 @@
       autoBehaviorTimer=null;
       if(!hostEl)return;
       const now=performance.now();
-      const paused=document.hidden||isFullscreenBlocked()||timer?.status==='running'||!settings.microMotion||settings.interactionFrequency==='quiet';
-      const busy=isDragging||isStrolling||temporaryPose||activityLoading;
+      const paused=voiceControlsMotion||document.hidden||isFullscreenBlocked()||timer?.status==='running'||!settings.microMotion||settings.interactionFrequency==='quiet';
+      const busy=isDragging||isStrolling||temporaryPose||activityLoading||Boolean(activeVoiceAction);
       const mood=brain.tick(now,paused||busy,settings.interactionFrequency);
       if(paused||busy)routine.defer(now);
       else if(mood==='pout'){
         activityLoading=true;
-        Promise.resolve(performBehavior('pout')).finally(()=>{activityLoading=false;});
+        Promise.resolve(performBehavior(settings.activeModel === 'demon_queen' ? 'glare' : 'pout')).finally(()=>{activityLoading=false;});
       }else if(now>=routine.nextAt){
-        const action=routine.pick(now,settings.autoStroll&&!isHovered);
+        const action=routine.pick(now,settings.autoStroll&&!isHovered,settings.activeModel);
         routine.defer(now);
         if(action==='walk'){
           if(!startStroll())routine.nextAt=now+3000;
@@ -508,14 +657,29 @@
   }
 
   const personalityLines={
+    demon_queen:{
+      glare:["You have my attention, puny mortal.", "Yes, puny mortal? Speak."],
+      greet:["Stand at attention, puny mortal."],
+      staffStamp:["Attend, puny mortal."],
+      wingFlare:["Behold, puny mortal."],
+      dance:["Observe the royal march, puny mortal."],
+      rest:["The court is adjourned, puny mortal."]
+    },
     seraphina:{garden:["A little patience, a little sunshine. Rather like you.","I'm tending my little garden. You keep doing your thing."],dance:["A little intermission. You may admire quietly.","Careful, I might catch you watching."],pout:["Oh, now I'm part of the scenery? How charming."],rest:["I'll enjoy a little quiet time."],sidestep:["Oh, now you noticed?"],showPlant:["Look what I've been growing."],greet:["There you are. I was perfectly entertained, of course.","You have my attention. Use it wisely."]},
     gothic_red:{garden:["This little plant is getting the royal treatment!","Grow, little one! I'll supervise."],dance:["Hey! You're missing my best moves!","Look at me! I practiced this one!"],pout:["Hmph. I'm being dramatically unbothered."],rest:["Fine, little break. I'll entertain myself."],sidestep:["Hmph! Give me a second…"],showPlant:["Look! My plant! Isn't it doing great?"],greet:["There you are! What shall we do?","Aha! You noticed me!"]}
   };
   async function performBehavior(id, manual=false) {
+    if(voiceControlsMotion)return;
     if(!animator || document.hidden || settings.interactionFrequency==='quiet' || (!manual && timer?.status==='running')) return;
     if(manual){animator.setMicroMotion(true);animator.setPaused(false);}
 
     const request=++behaviorRequest,instance=animator;
+    const demon = settings.activeModel === 'demon_queen';
+    if (demon && (id === 'staffStamp' || id === 'wingFlare')) {
+      try { await instance.prepareDemonMotion(id); } catch { return; }
+      if (request !== behaviorRequest || instance !== animator || document.hidden || isDragging ||
+          settings.interactionFrequency === 'quiet' || timer?.status === 'running') return;
+    }
     let danceDuration=0;
     if(id==='dance'){
       try{danceDuration=await instance.prepareDance();}
@@ -523,24 +687,25 @@
       if(request!==behaviorRequest||instance!==animator||document.hidden||isDragging||(!manual&&(settings.interactionFrequency==='quiet'||timer?.status==='running')))return;
       stopStroll();
     }
-    const crimson=settings.activeModel==='gothic_red';
+    const crimson=settings.activeModel==='gothic_red'||settings.activeModel==='crimson';
     const is3D=Boolean(WaifuVrmAnimator&&instance instanceof WaifuVrmAnimator);
-    const duration={garden:16000,dance:11000,pout:8500,rest:16000,sidestep:6000,showPlant:6500,greet:3200,relax:6500}[id]||6000;
+    const duration={garden:16000,dance:11000,pout:8500,rest:16000,sidestep:6000,showPlant:6500,greet:3200,relax:6500,staffStamp:1650,wingFlare:2100,glare:1800}[id]||6000;
     const actualDuration=id==='dance'?danceDuration*1000:duration;
-    const pose=id==='greet'?'wave':id==='rest'?'tea':id==='pout'&&!is3D?'think':'idle';
-    const lines=personalityLines[crimson?'gothic_red':'seraphina'][id];
+    const pose=id==='greet'||id==='glare'?'wave':id==='rest'?'tea':id==='pout'&&!is3D?'think':'idle';
+    const lines=personalityLines[demon?'demon_queen':crimson?'gothic_red':'seraphina'][id];
     const canChat=manual||(!isUserTypingNow()&&performance.now()-lastBehaviorBubble>30000);
     const quote=lines&&canChat&&id!=='garden'?lines[Math.floor(Math.random()*lines.length)]:null;
     if(quote)lastBehaviorBubble=performance.now();
     triggerTemporaryPose(pose,actualDuration,quote);
-    animator.behavior={id,start:performance.now(),until:performance.now()+actualDuration,crimson,manual};
+    const start = performance.now();
+    animator.behavior={id,start,until:start+actualDuration,crimson,manual};
     if(behaviorPropTimer)clearTimeout(behaviorPropTimer);
     gardenSequence?.stop();
     if(id==='garden'&&gardenSequence){
       gardenSequence.start(()=>{
         if(request!==behaviorRequest||instance!==animator||animator.behavior?.id!=='garden'||performance.now()>=animator.behavior.until||settings.interactionFrequency==='quiet'||document.hidden)return;
         animator.setPointerLook?.(0,0,0,0);
-        showBubble(crimson?"Look! I grew this! Pretty impressive, right?":"A little care goes a long way. Look what we grew.",3500);
+        showBubble(demon?"The garden obeys, puny mortal.":crimson?"Look! I grew this! Pretty impressive, right?":"A little care goes a long way. Look what we grew.",3500);
       });
     }
     behaviorPropTimer=setTimeout(()=>{
@@ -624,6 +789,23 @@
         will-change: transform;
         filter: drop-shadow(0 8px 16px rgba(10, 8, 24, 0.35));
       }
+      .waifu-voice-button {
+        flex: 0 0 28px;
+        display: grid;
+        place-items: center;
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 1px solid #9e8dc3;
+        border-radius: 50%;
+        background: #232039;
+        color: #f4efff;
+        cursor: pointer;
+      }
+      .waifu-voice-button[data-voice-state="on"] { background: #54407b; }
+      .waifu-voice-button[data-voice-state="starting"], .waifu-voice-button[data-voice-state="reconnecting"] { border-color: #f0c779; }
+      .waifu-voice-button[data-voice-state="reconnecting"] { background: #54407b; }
+      .waifu-voice-button:focus-visible { outline: 2px solid #f0c779; outline-offset: 2px; }
       .waifu-wrap.dragging .waifu-canvas {
         cursor: grabbing;
       }
@@ -763,6 +945,15 @@
         left: 8px;
         border-radius: 14px 14px 14px 4px;
       }
+      .waifu-bubble.tab-alert.visible { pointer-events: auto; }
+      .waifu-bubble.tab-alert:not(.expanded) .waifu-bubble-text {
+        display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+      }
+      .waifu-bubble.tab-alert .waifu-bubble-text { white-space: pre-line; overflow-wrap: anywhere; }
+      .waifu-bubble.tab-alert.expanded .waifu-bubble-text { max-height: 40vh; overflow: auto; }
+      .tab-alert-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+      .tab-alert-actions button { cursor: pointer; font: inherit; color: inherit; background: #31304a; border: 1px solid #756591; border-radius: 4px; padding: 2px 5px; }
+      .tab-alert-actions button[hidden] { display: none; }
       .waifu-bubble.visible {
         opacity: 1;
         transform: translateY(0) scale(1);
@@ -787,6 +978,7 @@
     nameEl.className = "waifu-bubble-name";
     nameEl.textContent = settings.name || "Seraphina";
     bubbleTextEl = document.createElement("span");
+    bubbleTextEl.className = "waifu-bubble-text";
     bubbleEl.append(nameEl, bubbleTextEl);
 
     toolbarEl = document.createElement("div");
@@ -819,7 +1011,11 @@
         openToolbar(750);
         stopStroll();
         requestBehavior(p.id);
-        chrome.storage.local.set({settings});
+        const { poseMode, interactionFrequency, microMotion, autoStroll } = settings;
+        chrome.runtime.sendMessage({
+          type: "UPDATE_SETTINGS",
+          patch: { poseMode, interactionFrequency, microMotion, autoStroll }
+        }).catch(() => {});
       });
       toolbarEl.appendChild(b);
     }
@@ -906,7 +1102,7 @@
         const list = Array.isArray(settings.hiddenDomains) ? [...settings.hiddenDomains] : [];
         if (!list.includes(host)) list.push(host);
         settings.hiddenDomains = list;
-        chrome.storage.local.set({ settings });
+        chrome.runtime.sendMessage({ type: "UPDATE_SETTINGS", patch: { hiddenDomains: list } }).catch(() => {});
       }
       unmountUI();
     });
@@ -921,10 +1117,47 @@
     behaviorProp.setAttribute('aria-hidden','true');
     behaviorProp.style.cssText='position:absolute;bottom:1%;left:-8%;width:48%;pointer-events:none;filter:drop-shadow(0 3px 3px #0003)';
     if(window.WAIFU_GARDEN)gardenSequence=new window.WAIFU_GARDEN.GardenSequence(behaviorProp);
-    wrapEl.append(bubbleEl, toolbarEl, canvasEl,behaviorProp);
+    voiceButton = document.createElement("button");
+    voiceButton.type = "button";
+    voiceButton.className = "waifu-voice-button";
+    const namespace = "http://www.w3.org/2000/svg";
+    const mic = document.createElementNS(namespace, "svg");
+    for (const [key, value] of Object.entries({
+      "aria-hidden": "true", width: "15", height: "15", viewBox: "0 0 24 24",
+      fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round"
+    })) mic.setAttribute(key, value);
+    const capsule = document.createElementNS(namespace, "rect");
+    for (const [key, value] of Object.entries({ x: "9", y: "2", width: "6", height: "12", rx: "3" })) {
+      capsule.setAttribute(key, value);
+    }
+    const stand = document.createElementNS(namespace, "path");
+    stand.setAttribute("d", "M5 10v1a7 7 0 0 0 14 0v-1M12 18v4m-4 0h8");
+    mic.append(capsule, stand);
+    voiceButton.append(mic);
+    updateVoiceButton(voiceSnapshot.state, voiceSnapshot.notice);
+    const button = voiceButton;
+    chrome.runtime.sendMessage({ type: "WAIFU_VOICE_CONTROL", action: "status" })
+      .then(result => {
+        if (button === voiceButton) applyVoiceStatus(result);
+      })
+      .catch(() => {});
+    button.addEventListener("click", async event => {
+      event.stopPropagation();
+      const state = voiceSnapshot.state;
+      const action = state === "permission" ? "allowMic" : state === "blocked" ? "retry" :
+        state === "off" ? "start" : "stop";
+      try {
+        const result = await chrome.runtime.sendMessage({ type: "WAIFU_VOICE_CONTROL", action });
+        if (!result?.ok) throw Error(result?.error || "Could not open voice.");
+        if (button === voiceButton) applyVoiceStatus(result);
+      } catch (error) { showBubble(error.message); }
+    });
+    toolbarEl.insertBefore(voiceButton, viewControlsEl);
+    wrapEl.append(bubbleEl, toolbarEl, canvasEl, behaviorProp);
     const loadingImage = document.createElement("img");
+    canvasEl.style.visibility = "hidden";
     loadingImage.alt = "";
-    loadingImage.src = chrome.runtime.getURL(`assets/previews/${settings.activeModel === "gothic_red" ? "crimson" : "seraphina"}-dashboard.png`);
+    loadingImage.src = chrome.runtime.getURL(window.WAIFU_SHARED.getSpriteFiles(settings.activeModel).idle);
     loadingImage.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none";
     wrapEl.append(loadingImage);
     shadow.append(style, wrapEl);
@@ -967,6 +1200,7 @@
     });
 
     const instance = animator;
+    instance.setConversationMode?.(voiceControlsMotion);
     const mountedHost = hostEl;
     attachmentObserver = new MutationObserver(() => {
       if (hostEl && (!hostEl.isConnected || observedRoot !== getDesiredMountRoot())) ensureAttached();
@@ -992,7 +1226,9 @@
         syncPose();
       }
       animator.setPaused(document.hidden || isFullscreenBlocked());
+      if (!want3D && !instance.sprites.has("idle")) return;
       loadingImage.remove();
+      canvasEl.style.visibility = "";
       hostEl.dataset.state = "ready";
       routine.nextAt=performance.now()+3000;
       animator.start();
@@ -1027,28 +1263,30 @@
     }, { passive: false });
 
     canvasEl.addEventListener("pointerdown", (e) => {
-      cancelDance();
       const canOrbit = activeRenderMode === "3d" && typeof animator?.adjustOrbit === "function";
       const wantOrbit = canOrbit && (e.button === 2 || (e.button === 0 && (e.shiftKey || orbitModeEnabled)));
-      if (!wantOrbit && e.button !== 0) return;
+      if (isDragging || (!wantOrbit && e.button !== 0)) return;
 
       stopStroll();
       closeToolbar();
       isDragging = true;
+      dragPointerId = e.pointerId;
+      dragWalking = false;
       wrapEl?.classList.add("dragging");
       pointerMoved = false;
       dragMode = wantOrbit ? "orbit" : "move";
       dragStartX = e.clientX;
       dragStartY = e.clientY;
-      lastMoveX = e.clientX;
-      lastMoveY = e.clientY;
+      dragFacingOffsetX = 0;
+      dragStepOffsetX = 0;
+      dragStepOffsetY = 0;
       lastOrbitX = e.clientX;
       lastOrbitY = e.clientY;
       lastMoveTime = performance.now();
       smoothDragVx = 0;
       smoothDragVy = 0;
-      startRight = settings.position?.right ?? 24;
-      startBottom = settings.position?.bottom ?? 18;
+      startRight = Number.parseFloat(wrapEl.style.right) || 24;
+      startBottom = Number.parseFloat(wrapEl.style.bottom) || 18;
       dragOffsetX = 0;
       dragOffsetY = 0;
       try {
@@ -1059,12 +1297,21 @@
     });
 
     canvasEl.addEventListener("pointermove", (e) => {
-      if (!isDragging) return;
+      if (!isDragging || e.pointerId !== dragPointerId) return;
       const dx = e.clientX - dragStartX;
       const dy = e.clientY - dragStartY;
       if (!pointerMoved && Math.hypot(dx, dy) >= 8) {
         pointerMoved = true;
-        wrapEl.classList.add("dragging");
+        cancelDance();
+        cancelActiveVoiceAction();
+        if (dragMode === "move") {
+          animator.behavior = null;
+          clearTimeout(temporaryPoseTimer);
+          temporaryPoseTimer = null;
+          temporaryPose = null;
+          animator.setDragging?.(true);
+          animator.setPose("idle", false);
+        }
       }
       if (!pointerMoved) return;
 
@@ -1078,34 +1325,54 @@
       }
 
       const now = performance.now();
+      const clamped = clampPosition(startRight - dx, startBottom - dy, settings.sizePx, false);
+      const nextOffsetX = -(clamped.right - startRight);
+      const nextOffsetY = -(clamped.bottom - startBottom);
+      const stepX = nextOffsetX - dragOffsetX;
+      const stepY = nextOffsetY - dragOffsetY;
+      if (Math.hypot(stepX, stepY) < 0.01) return;
       const dtScale = 16.67 / Math.max(4, now - lastMoveTime);
-      const vx = (e.clientX - lastMoveX) * dtScale;
-      const vy = (e.clientY - lastMoveY) * dtScale;
-      lastMoveY = e.clientY;
-      lastMoveX = e.clientX;
+      const vx = stepX * dtScale;
+      const vy = stepY * dtScale;
       lastMoveTime = now;
       smoothDragVx = smoothDragVx * 0.65 + vx * 0.35;
       smoothDragVy = smoothDragVy * 0.65 + vy * 0.35;
       animator.setDragVelocity(smoothDragVx, smoothDragVy);
-      animator.setWalking(Math.abs(smoothDragVx) > 0.4, smoothDragVx, Math.min(Math.abs(smoothDragVx) * 60, displaySize() * 1.2));
-      if (dragWalkStopTimer) clearTimeout(dragWalkStopTimer);
-      dragWalkStopTimer = setTimeout(() => {
-        if (animator && isDragging) {
-          animator.setWalking(false);
-        }
-      }, 160);
-      const clamped = clampPosition(startRight - dx, startBottom - dy, settings.sizePx, false);
+      const dragSpeed = Math.hypot(smoothDragVx, smoothDragVy);
+      const facingDelta = nextOffsetX - dragFacingOffsetX;
+      const traveled = Math.hypot(nextOffsetX - dragStepOffsetX, nextOffsetY - dragStepOffsetY);
+      // Measure movement in both axes, but only turn on meaningful horizontal movement.
+      if (traveled >= (dragWalking ? 1 : 3)) {
+        const facing = Math.abs(facingDelta) >= 5 ? facingDelta : 0;
+        if (facing) dragFacingOffsetX = nextOffsetX;
+        dragStepOffsetX = nextOffsetX;
+        dragStepOffsetY = nextOffsetY;
+        dragWalking = true;
+        animator.setWalking(true, facing, Math.min(dragSpeed * 60, displaySize() * 1.2));
+        clearTimeout(dragWalkStopTimer);
+        dragWalkStopTimer = setTimeout(() => {
+          dragWalkStopTimer = null;
+          dragWalking = false;
+          dragFacingOffsetX = dragOffsetX;
+          dragStepOffsetX = dragOffsetX;
+          dragStepOffsetY = dragOffsetY;
+          smoothDragVx = 0;
+          smoothDragVy = 0;
+          animator?.setWalking(false);
+        }, 120);
+      }
       settings.position = clamped;
-      dragOffsetX = -(clamped.right - startRight);
-      dragOffsetY = -(clamped.bottom - startBottom);
+      dragOffsetX = nextOffsetX;
+      dragOffsetY = nextOffsetY;
       if (wrapEl) {
         wrapEl.style.transform = `translate3d(${dragOffsetX.toFixed(2)}px, ${dragOffsetY.toFixed(2)}px, 0)`;
       }
     });
 
     const endDrag = (e) => {
-      if (!isDragging) return;
+      if (!isDragging || e.pointerId !== dragPointerId) return;
       isDragging = false;
+      dragPointerId = null;
       wrapEl.classList.remove("dragging");
       if (dragWalkStopTimer) {
         clearTimeout(dragWalkStopTimer);
@@ -1116,20 +1383,22 @@
       } catch {
         // Ignore
       }
-      const totalMoved = Math.hypot(e.clientX - dragStartX, e.clientY - dragStartY);
-      const wasDrag = pointerMoved || totalMoved >= 8;
-      if (wasDrag) {
+      dragWalking = false;
+      if (pointerMoved) {
         brain.elapsed=0;brain.stage=0;brain.lastTouch=performance.now();
         if (dragMode === "move") {
-          settings.position = clampPosition(settings.position?.right ?? startRight, settings.position?.bottom ?? startBottom, settings.sizePx, true);
+          settings.position = clampPosition(settings.position?.right ?? startRight, settings.position?.bottom ?? startBottom, settings.sizePx, false);
           applyPosition();
           if (animator) {
             animator.setWalking(false);
+            animator.setDragging?.(false);
           }
           syncPose();
-          chrome.storage.local.set({ settings });
+          chrome.runtime.sendMessage({ type: "UPDATE_SETTINGS", patch: { position: settings.position } }).catch(() => {});
         }
-      } else if (e.button === 0) {
+      } else if (e.type === "pointerup" && e.button === 0) {
+        cancelDance();
+        cancelActiveVoiceAction();
         if (activeRenderMode === "3d") animator?.triggerBounce?.();
         handleTapInteraction();
         if (wrapEl?.classList.contains("toolbar-open")) {
@@ -1137,13 +1406,14 @@
         } else {
           openToolbar(5000);
         }
-      } else if (e.button === 2 && activeRenderMode === "3d") {
+      } else if (e.type === "pointerup" && e.button === 2 && activeRenderMode === "3d") {
         animator?.triggerBounce?.();
       }
     };
 
     canvasEl.addEventListener("pointerup", endDrag);
     canvasEl.addEventListener("pointercancel", endDrag);
+    canvasEl.addEventListener("lostpointercapture", endDrag);
 
     document.addEventListener("pointerdown", handleOutsidePointer, { passive: true });
 
@@ -1225,6 +1495,7 @@
 
   function handleCursorLook(e) {
     lastPageActivity=Date.now();
+    if (isDragging) return;
     if(performance.now()<brain.ignoreUntil)return;
     if (!animator || !settings.cursorFollow || !wrapEl || document.hidden) return;
     const sizeH = displaySize();
@@ -1232,7 +1503,9 @@
     const rightPx = settings.position?.right ?? 24;
     const bottomPx = settings.position?.bottom ?? 18;
     const cx = window.innerWidth - rightPx - sizeW * 0.5;
-    const cy = window.innerHeight - bottomPx - sizeH * 0.72;
+    const eyeHeight = settings.activeModel === "demon_queen" ? .60 :
+      settings.activeModel === "gothic_red" ? .68 : .72;
+    const cy = window.innerHeight - bottomPx - sizeH * eyeHeight;
     const dx = e.clientX - cx;
     const dy = e.clientY - cy;
     const dist = Math.hypot(dx, dy);
@@ -1291,9 +1564,10 @@
   }
 
   function handleClickReaction() {
+    if (voiceControlsMotion) return;
     if (!animator) return;
     if(settings.interactionFrequency==='quiet'){
-      if(performance.now()-lastBehaviorBubble>2500){lastBehaviorBubble=performance.now();showBubble("I'm right here. Keeping things peaceful.",2500);}return;
+      if(performance.now()-lastBehaviorBubble>2500){lastBehaviorBubble=performance.now();showBubble(settings.activeModel === 'demon_queen' ? "Quiet suits the court, puny mortal." : "I'm right here. Keeping things peaceful.",2500);}return;
     }
     if (timer && timer.status === "running") {
       const mins = Math.max(1, Math.ceil((timer.targetEndMs ? Math.max(0, timer.targetEndMs - Date.now()) : timer.remainingSeconds * 1000) / 60000));
@@ -1305,7 +1579,7 @@
 
     const reaction=brain.touch(performance.now(),settings.activeModel==='gothic_red');
     if(reaction){
-      performBehavior(reaction,true);
+      performBehavior(settings.activeModel === 'demon_queen' ? 'glare' : reaction,true);
     }
     return;
   }
@@ -1352,6 +1626,7 @@
 
   function unmountUI() {
     behaviorRequest++;
+    cancelActiveVoiceAction();
     clearTimeout(behaviorPropTimer);gardenSequence?.stop();gardenSequence=null; behaviorProp=null;
     brain.last=0;
     clearTimeout(bubbleTimer);
@@ -1360,6 +1635,8 @@
     temporaryPoseTimer = null;
     temporaryPose = null;
     isDragging = false;
+    dragPointerId = null;
+    dragWalking = false;
     isHovered = false;
     attachmentObserver?.disconnect();
     attachmentObserver = null;
@@ -1407,6 +1684,7 @@
     canvasEl = null;
     bubbleEl = null;
     toolbarEl = null;
+    voiceButton = null;
   }
 
   function syncMountState() {
@@ -1433,7 +1711,14 @@
       const nextVer = Number(settings.modelVersion) || 1;
       const nextSrc = settings.modelSource || "auto";
       const nextModel = settings.activeModel || "seraphina";
-      if(nextModel!==activeCompanionModel){brain.stage=0;brain.elapsed=0;brain.last=0;animator.behavior=null;}
+      if(nextModel!==activeCompanionModel){
+        behaviorRequest++;
+        brain.stage=0;brain.elapsed=0;brain.last=0;
+        routine.nextAt=performance.now()+3000;
+        temporaryPose=null;clearTimeout(temporaryPoseTimer);
+        gardenSequence?.stop();
+        animator.behavior=null;
+      }
       if (wantMode === "3d" && (nextVer !== activeModelVersion || nextSrc !== activeModelSource || nextModel !== activeCompanionModel)) {
         activeModelVersion = nextVer;
         activeModelSource = nextSrc;
@@ -1466,6 +1751,7 @@
 
   function normalizeSettingsObj(raw) {
     const merged = { ...DEFAULT_SETTINGS, ...(raw || {}) };
+    if (!window.WAIFU_SHARED.ENABLE_3D_MODELS) merged.renderMode = "2d";
     merged.interactionFrequency=merged.interactionFrequency==='quiet'?'quiet':'playful';
     const defAlerts = DEFAULT_SETTINGS.tabAlerts || { enabled: true, pose: "celebrate", apps: {}, customDomains: [] };
     merged.tabAlerts = {
@@ -1510,6 +1796,7 @@
     if(!animator || !hostEl)return {ok:false,error:'Companion is still loading. Retry in a moment.'};
     if(document.hidden || isFullscreenBlocked())return {ok:false,error:'Open the visible page containing your companion first.'};
     if(!['auto','calm','playful','interact','dance','garden','walk'].includes(action))return {ok:false,error:'Unknown activity'};
+    if(voiceControlsMotion && ['interact','dance','garden','walk'].includes(action))return {ok:false,error:'Ask your companion in voice, or turn voice off to use manual activities.'};
     lastPageActivity=Date.now();stopStroll();
     animator.setMicroMotion(true);animator.setPaused(false);
     if(action==='calm'){
@@ -1524,6 +1811,7 @@
       brain.stage=0;brain.elapsed=0;brain.last=performance.now();routine.nextAt=performance.now()+3000;
       performBehavior('greet',true);scheduleAutoBehavior();
     }else if(action==='walk'){
+      animator.setMicroMotion(true);
       const right=settings.position?.right??24;
       const candidate=clampPosition(right+120,settings.position?.bottom??18,settings.sizePx,false);
       const delta=Math.abs(candidate.right-right)>35?candidate.right-right:-120;
@@ -1536,6 +1824,29 @@
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (!msg || typeof msg !== "object") return;
+    if (msg.type === "WAIFU_VOICE_STATUS") {
+      if (sender.id === chrome.runtime.id) {
+        const transitioned = msg.state !== voiceSnapshot.state && msg.revision >= voiceSnapshot.revision;
+        applyVoiceStatus(msg);
+        if (transitioned && (msg.state === "permission" || msg.state === "blocked") && !document.hidden) showBubble(msg.notice);
+      }
+      return;
+    }
+    if (msg.type === "WAIFU_PREVIEW_SIZE") {
+      if (sender.id !== chrome.runtime.id || !Number.isFinite(msg.sizePx)) return;
+      settings.sizePx = msg.sizePx;
+      if (msg.commit || activeRenderMode !== "2d") {
+        resizeCompanion();
+      } else {
+        animator?.resize(displaySize(), { preview: true });
+        applyPosition();
+        alignToolbarInViewport();
+        clearTimeout(sizePreviewSettleTimer);
+        sizePreviewSettleTimer = setTimeout(resizeCompanion, 180);
+      }
+      sendResponse({ ok: true, displayedSize: Math.round(displaySize()) });
+      return;
+    }
     if (msg.type === "WAIFU_PHYSICS_PULSE" && hostEl) {
       animator?.triggerBounce();
     } else if (msg.type === "WAIFU_TIMER_EVENT") {
@@ -1545,7 +1856,7 @@
         if (msg.event === "focus_complete") {
           const streak = Number(msg.stats?.focusSessionsToday) || 0;
           brain.elapsed=0;
-          const baseQuote = settings.activeModel==='gothic_red'?"You did it! That deserves a little dance!":"Nicely done. You've earned a proper break.";
+          const baseQuote = settings.activeModel==='demon_queen'?"Your duty is complete, puny mortal. Take your break.":settings.activeModel==='gothic_red'?"You did it! That deserves a little dance!":"Nicely done. You've earned a proper break.";
           const fullQuote = streak > 0 ? `${baseQuote} (Session #${streak} today~)` : baseQuote;
           walkAndPerform("celebrate", 6000, fullQuote);
         } else if (msg.event === "break_complete") {
@@ -1556,13 +1867,10 @@
       if (settings.tabAlerts?.enabled !== false && !isFullscreenBlocked()) {
         const alertPose = settings.tabAlerts?.pose || "celebrate";
         const info=formatTabAlertBubble(msg);
-        const bubbleText = settings.activeModel==='gothic_red'?`Hey, look! ${info}`:`A little update for you: ${info}`;
+        const bubbleText = settings.activeModel==='demon_queen'?`Attend, puny mortal. ${info}`:settings.activeModel==='gothic_red'?`Hey, look! ${info}`:`A little update for you: ${info}`;
         animator.behavior=null;
-        if (isUserTypingNow()) {
-          triggerTemporaryPose(alertPose, 5500, bubbleText);
-        } else {
-          walkAndPerform(alertPose, 6500, bubbleText);
-        }
+        if (!isUserTypingNow()) triggerTemporaryPose(alertPose, 2500);
+        if (msg.latest) showTabAlert(bubbleText, msg.latest);
       }
     } else if (msg.type === "WAIFU_WELLNESS_REMINDER" && hostEl) {
       if (settings.wellnessReminder !== false && !isFullscreenBlocked() && !isUserTypingNow()) {
@@ -1572,25 +1880,111 @@
       triggerTemporaryPose(msg.pose || "wave", 3600, msg.quote || pickQuote(msg.pose === "wave" ? "greeting" : msg.pose));
     } else if (msg.type === "WAIFU_BEHAVIOR_CONTROL") {
       sendResponse(requestBehavior(msg.action));
+    } else if (msg.type === "WAIFU_VOICE_SESSION_INTERRUPT") {
+      if (sender.id !== chrome.runtime.id || msg.intentId !== voiceSnapshot.intentId) return;
+      cancelActiveVoiceAction();
+      animator?.setMouthOpen?.(0);
+      sendResponse?.({ ok: true });
     } else if (msg.type === "WAIFU_AI_ACTION" && hostEl && animator) {
-      if (typeof msg.expression === "string" && typeof animator.setExpression === "function") {
-        animator.setExpression(msg.expression, msg.expressionWeight ?? 0.9);
+      if (sender.id !== chrome.runtime.id || msg.intentId !== voiceSnapshot.intentId) return;
+      if (!voiceActionController.voiceSessionActive) {
+        sendResponse?.({ ok: false, error: "Action rejected: Voice session is not active" });
+        return;
+      }
+      if (msg.character && msg.character !== settings.activeModel) {
+        sendResponse?.({ ok: false, error: "Companion changed" });
+        return;
+      }
+      if (activeVoiceAction?.cancelOnUserSpeech && msg.userSpoke) {
+        cancelActiveVoiceAction();
+      }
+      if (msg.action === "stop" || msg.stop) {
+        cancelActiveVoiceAction();
+        sendResponse?.({ ok: true, stopped: true });
+        return;
       }
       if (typeof msg.mouthOpen === "number" && typeof animator.setMouthOpen === "function") {
         animator.setMouthOpen(msg.mouthOpen);
       }
-      if (msg.pose) {
+      if (msg.action || msg.expression || msg.id) {
+        const val = voiceActionController.validate({
+          ...msg,
+          action: msg.action || msg.id,
+          expression: msg.expression
+        });
+        if (!val.ok) {
+          sendResponse?.(val);
+          return;
+        }
+
+        if (val.expression && typeof animator.setExpression === "function") {
+          animator.setExpression(val.expression.id, val.expression.intensity);
+          clearTimeout(activeVoiceExpressionTimer);
+          activeVoiceExpressionTimer = setTimeout(() => {
+            if (animator) animator.setExpression("neutral", 0);
+          }, val.expression.duration * 1000);
+        }
+
+        if (val.action && val.action.kind !== "expression") {
+          if (!settings.microMotion) {
+            sendResponse?.({ ok: false, error: "Character animation is disabled" });
+            return;
+          }
+          stopStroll();
+          cancelDance();
+          animator.behavior = null;
+          gardenSequence?.stop();
+          clearTimeout(behaviorPropTimer);
+          if (behaviorProp) behaviorProp.hidden = true;
+          voiceActionController.recordTrigger(val.action.id);
+          activeVoiceAction = val.action;
+          if (typeof animator.playVoiceAction === "function") {
+            const played = animator.playVoiceAction(val.action.id, {
+              duration: val.action.duration,
+              intensity: val.action.intensity,
+              repetitions: val.action.repetitions,
+              provenance: val.action.provenance
+            });
+            if (!played) {
+              activeVoiceAction = null;
+              sendResponse?.({ ok: false, error: "This action is unavailable or still loading" });
+              return;
+            }
+          } else if (typeof triggerTemporaryPose === "function") {
+            const fallbackPose = val.action.id === "wave" ? "wave" : ["fold_arms", "turn_away", "look_back", "point", "present"].includes(val.action.id) ? "think" : "celebrate";
+            triggerTemporaryPose(fallbackPose, val.action.duration * 1000);
+          }
+          clearTimeout(activeVoiceActionTimer);
+          activeVoiceActionTimer = setTimeout(() => {
+            if (activeVoiceAction === val.action) {
+              cancelActiveVoiceAction();
+            }
+          }, Math.max(val.action.duration * 1000, (animator.voiceAction?.until || 0) - performance.now() + 450));
+        }
+      } else if (msg.pose) {
         triggerTemporaryPose(msg.pose, msg.durationMs || 4200, msg.bubble || null);
-      } else if (msg.bubble) {
+      }
+      if (msg.bubble) {
         showBubble(msg.bubble, msg.durationMs || 4200);
       }
+      sendResponse?.({ ok: true });
     }
   });
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.settings?.newValue) {
-      settings = normalizeSettingsObj(changes.settings.newValue);
+      const previous = normalizeSettingsObj(changes.settings.oldValue);
+      const next = normalizeSettingsObj(changes.settings.newValue);
+      const positionUnchanged = previous.position?.right === next.position?.right &&
+        previous.position?.bottom === next.position?.bottom;
+      if (positionUnchanged || isDragging) {
+        next.position = settings.position;
+      } else {
+        stopStroll();
+      }
+      if (previous.sizePx === next.sizePx) next.sizePx = settings.sizePx;
+      settings = next;
       syncMountState();
     }
     if (changes.timer?.newValue) {

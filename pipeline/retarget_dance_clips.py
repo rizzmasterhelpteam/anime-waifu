@@ -32,9 +32,9 @@ BONES += FINGERS
 IDENTITY = R.identity()
 
 
-def rig_geometry(character):
+def rig_geometry(character, model_path=None):
     name = 'companion_alt' if character == 'gothic_red' else 'seraphina'
-    binary = (ROOT/'assets/models'/f'{name}.vrm').read_bytes()
+    binary = (model_path or ROOT/'assets/models'/f'{name}.vrm').read_bytes()
     document = json.loads(binary[20:20+struct.unpack_from('<I', binary, 12)[0]])
     nodes = document['nodes']
     parents = {child: i for i, node in enumerate(nodes) for child in node.get('children', [])}
@@ -192,7 +192,8 @@ def bake(character, reference):
             elbow, wrist = adapted(e), adapted(w)
             forward = chest_q.apply([0, 0, 1])
             if forward[2] > .5:
-                for target, clearance in [(elbow, .04), (wrist, .28)]:
+                wrist_clearance = .18 if abs(wrist[0]) < .12 else .02
+                for target, clearance in [(elbow, .04), (wrist, wrist_clearance)]:
                     depth = np.dot(target-origin, forward)
                     target[2] += max(0, clearance-depth)/forward[2]
             length1 = np.linalg.norm(rig[side+'LowerArm']-rig[side+'UpperArm'])

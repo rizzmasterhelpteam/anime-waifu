@@ -211,6 +211,60 @@ def close_loop(times, rotations, positions, clearance, seconds=.18):
     return result, positions, clearance
 
 
+def get_dance_clearance(character, sample_times):
+    ref_path = ROOT / f'pipeline/motion/{character}-dance-landmarks.json'
+    if not ref_path.exists():
+        return np.zeros(len(sample_times))
+    ref = json.loads(ref_path.read_text(encoding='utf-8'))
+    image = np.array(ref['image'], dtype=float)
+    t_orig = np.linspace(0, 10.0, len(image))
+    foot_pts = image[:, [27, 28, 29, 30, 31, 32], 1]
+    frame_lowest = np.max(foot_pts, axis=1)
+    ground_ref = np.percentile(frame_lowest, 95)
+    clearance_px = np.maximum(0, ground_ref - frame_lowest)
+    leg_px = np.median(image[:, 27, 1] - image[:, 23, 1])
+    clearance_leg = np.clip(clearance_px / max(0.01, leg_px), 0, 0.18)
+    return np.interp(sample_times, t_orig, clearance_leg)
+
+
+def dance_clip(character):
+    raw = (ROOT/'assets/animations'/character/'dance-natural.glb').read_bytes()
+    glen = struct.unpack_from('<I', raw, 12)[0]
+    doc = json.loads(raw[20:20+glen])
+    bin_data = raw[28+glen:]
+    anim = doc['animations'][0]
+    node_names = [n['name'] for n in doc['nodes']]
+    channels = {}
+    duration = 10.0
+    for ch in anim['channels']:
+        node = node_names[ch['target']['node']]
+        prop = ch['target']['path']
+        sampler = anim['samplers'][ch['sampler']]
+        acc_in = doc['accessors'][sampler['input']]
+        bv_in = doc['bufferViews'][acc_in['bufferView']]
+        t = np.frombuffer(bin_data, '<f4', acc_in['count'], bv_in.get('byteOffset', 0)+acc_in.get('byteOffset', 0))
+        acc_out = doc['accessors'][sampler['output']]
+        bv_out = doc['bufferViews'][acc_out['bufferView']]
+        dim = 4 if prop == 'rotation' else 3
+        vals = np.frombuffer(bin_data, '<f4', acc_out['count']*dim, bv_out.get('byteOffset', 0)+acc_out.get('byteOffset', 0)).reshape(-1, dim)
+        channels[(node, prop)] = (t, vals)
+        duration = max(duration, float(t[-1]))
+    sample_times = np.linspace(0, duration, round(duration*30)+1)
+    rotations = {b: [] for b in BONES}
+    for b in BONES:
+        if (b, 'rotation') in channels:
+            t_orig, vals = channels[(b, 'rotation')]
+            slerp = Slerp(t_orig, R.from_quat(vals))
+            rotations[b] = aligned(slerp(sample_times).as_quat())
+        else:
+            rotations[b] = np.tile([0.0, 0.0, 0.0, 1.0], (len(sample_times), 1))
+    t_pos, pos_vals = channels[('root', 'translation')]
+    interp_pos = np.column_stack([np.interp(sample_times, t_pos, pos_vals[:, i]) for i in range(3)])
+    clearance = get_dance_clearance(character, sample_times)
+    cues = doc.get('extras', {}).get('faceCues', [])
+    return sample_times, rotations, interp_pos, clearance, f'2d-dance-{character}', cues
+
+
 def export(character, clips):
     rig = rig_geometry(character)
     name = 'companion_alt' if character == 'gothic_red' else 'seraphina'
@@ -232,9 +286,11 @@ def export(character, clips):
         a = {'bufferView': len(views)-1, 'componentType': 5126, 'count': len(values), 'type': {1: 'SCALAR', 3: 'VEC3', 4: 'VEC4'}[width]}
         if width == 1:a.update(min=[float(min(values))], max=[float(max(values))])
         accessors.append(a);accessor_cache[key] = len(accessors)-1;return len(accessors)-1
-    for name, (times, rotations, positions, clearance, source_name) in clips.items():
+    for name, data in clips.items():
+        times, rotations, positions, clearance, source_name = data[:5]
+        cues = data[5] if len(data) > 5 else None
         if name == 'idle':rotations = relaxed_idle(rotations, character)
-        loop = name in ['idle', 'walk', 'dance', 'talk', 'foldArms', 'wave', 'celebrate']
+        loop = name in ['idle', 'walk', 'talk', 'foldArms', 'wave', 'celebrate']
         if loop:rotations, positions, clearance = close_loop(times, rotations, positions, clearance)
         positions, foot_travel = fit_floor(rotations, positions, clearance, rig, soles, floor)
         samplers = [];channels = []
@@ -247,6 +303,8 @@ def export(character, clips):
         channels.append({'sampler': len(samplers)-1, 'target': {'node': len(BONES), 'path': 'translation'}})
         animations.append({'name': name, 'channels': channels, 'samplers': samplers})
         metadata[name] = {'sourceClip': source_name, 'duration': float(times[-1]), 'sampleRate': 30, 'airborneHeightLegLengths': float(max(clearance)), 'loop': loop, 'seamBlendSeconds': .18 if loop else 0, 'footTravelLegLengths': foot_travel}
+        if cues:
+            metadata[name]['faceCues'] = cues
     doc = {'asset': {'version': '2.0', 'generator': 'Authored CC0 motion retarget'}, 'scene': 0,
            'scenes': [{'nodes': list(range(len(BONES)+1))}], 'nodes': [{'name': b} for b in BONES+['motionRoot']],
            'buffers': [{'byteLength': len(binary)}], 'bufferViews': views, 'accessors': accessors, 'animations': animations,
@@ -262,10 +320,12 @@ if __name__ == '__main__':
                'q2': Source(WORK/'library2.glb', 'quaternius2'),
                'kay': Source(WORK/'kaykit/Rig_Medium_Simulation.glb', 'kaykit')}
     selected = {'idle': ('q1', 'Idle_Loop'), 'walk': ('q1', 'Walk_Loop'),
-                'dance': ('q1', 'Dance_Loop'), 'talk': ('q1', 'Idle_Talking_Loop'),
+                'talk': ('q1', 'Idle_Talking_Loop'),
                 'water': ('q2', 'Farm_Watering'),
                 'foldArms': ('q2', 'Idle_FoldArms_Loop'), 'consume': ('q2', 'Consume'),
                 'wave': ('kay', 'Waving'), 'celebrate': ('kay', 'Cheering')}
-    clips = {name: (*sources[source].sample(clip), clip) for name, (source, clip) in selected.items()}
+    base_clips = {name: (*sources[source].sample(clip), clip) for name, (source, clip) in selected.items()}
     for character in ['seraphina', 'gothic_red']:
+        clips = dict(base_clips)
+        clips['dance'] = dance_clip(character)
         export(character, clips)

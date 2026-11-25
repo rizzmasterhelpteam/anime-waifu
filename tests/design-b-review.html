@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><title>Crimson Design B Review</title>
+<style>
+body{margin:0;background:#272733;color:#eee;font:14px system-ui}header{padding:12px 20px;background:#1b1b25}button,select,a{margin:3px;padding:7px 10px}main{display:flex;gap:20px;justify-content:center;align-items:start}canvas{width:460px;height:600px;background:#30303c}aside{width:360px;padding:16px}table{width:100%;border-collapse:collapse}td,th{padding:7px;border-bottom:1px solid #555;text-align:left}#status{min-height:2em}video{max-width:100%;max-height:300px}
+</style>
+<header><strong>Crimson — Design B runtime review</strong>
+<label>Model <select id="model"><option value="new">Design B</option><option value="old">Previous model</option></select></label>
+<label>Action <select id="action"></select></label><label>Expression <select id="expression"></select></label>
+<label>View <select id="view"><option value="three">Three-quarter</option><option value="front">Front</option><option value="side">Side</option><option value="back">Back</option><option value="face">Face</option></select></label>
+<label><input id="speech" type="checkbox"> Speaking</label>
+<button id="benchmark">Benchmark both models</button><button id="reel">Record motion reel</button><button id="snapshot">Save screenshot</button>
+</header><main><canvas id="stage"></canvas><aside><p id="status">Loading…</p><p id="metrics"></p><table><thead><tr><th>Model</th><th>Load</th><th>Render p50</th><th>Calls</th></tr></thead><tbody id="results"></tbody></table><p id="expression-status"></p><div id="downloads"></div><video id="video" controls hidden></video></aside></main>
+<script>window.chrome={runtime:{getURL:p=>'/'+p}};</script>
+<script src="/vendor/vrm-bundle.js"></script><script src="/shared/defaults.js"></script><script src="/shared/dance-player.js"></script><script src="/content/secondary-motion.js"></script><script src="/content/authored-motion.js"></script><script src="/content/vrm-animator.js"></script>
+<script>
+const $=id=>document.getElementById(id),status=$('status');let canvas=$('stage');
+const actions=['idle','walk','dance','garden','wave','tea','heart_pose','bow','stretch','fold_arms','turn_away','look_back','ignore','jump','pushup'];
+const expressions=['neutral','smile','blush','shy','smirk','laugh','surprised','confused','thinking','mad','pout','ignore','eye_roll','wink','embarrassed','proud'];
+for(const name of actions)$('action').add(new Option(name,name));for(const name of expressions)$('expression').add(new Option(name,name));
+let a=null,raf=null,recording=false,benchmarking=false,loadMs=0,generation=0;
+function view(){if(!a)return;const v=$('view').value;a.orbitYaw=a.targetOrbitYaw=v==='three'?Math.PI*.17:v==='side'?Math.PI/2:v==='back'?Math.PI:0;a.orbitPitch=a.targetOrbitPitch=0;a.zoomLevel=a.targetZoomLevel=v==='face'?2.6:1;a.zoomPanY=a.targetZoomPanY=v==='face'?.86:.5;}
+async function action(name){if(!a)return;a.cancelVoiceAction();a.behavior=null;a.setWalking(false);a.setPose(name==='tea'?'tea':name==='wave'?'wave':'idle',false);const now=performance.now();
+ if(name==='walk')a.setWalking(true,1,150);
+ else if(name==='dance'||name==='garden'){if(name==='dance')await a.prepareDance();a.behavior={id:name,start:performance.now(),until:performance.now()+(name==='dance'?10000:16000),crimson:true};}
+ else if(!['idle','wave','tea'].includes(name)){const ok=a.playVoiceAction(name);if(!ok)status.textContent='Action unavailable: '+name;}
+}
+function download(blob,name){const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=name;link.textContent='Download '+name;link.style.display='block';$('downloads').append(link);return link;}
+function frame(now){if(!a)return;if(!benchmarking){const before=performance.now();a.setMouthOpen($('speech').checked?.35+.3*Math.sin(now*.013)**2:0);a.renderFrame(now);const calls=a.renderer.info.render.calls,tri=a.renderer.info.render.triangles;$('metrics').textContent='Draw calls: '+calls+' · rendered triangles: '+tri+' · frame CPU: '+(performance.now()-before).toFixed(2)+' ms';}
+ raf=requestAnimationFrame(frame);
+}
+async function load(which){generation++;const token=generation;if(raf)cancelAnimationFrame(raf);if(a){const previous=canvas;a.destroy();canvas=previous.cloneNode(false);previous.replaceWith(canvas);}a=null;status.textContent='Loading '+which+'…';const started=performance.now();
+ const next=new WaifuVrmAnimator(canvas,{modelKey:'gothic_red',height:600,depth25D:false});next.fetchModelBuffer=async()=>({buffer:await(await fetch(which==='old'?'/work/crimson-design-b/baseline.vrm':'/work/crimson-design-b/blender-candidate.vrm',{cache:'no-store'})).arrayBuffer(),source:'bundled',name:'Crimson.vrm'});
+ await next.preloadAll();next.stopLoop();await next.authoredMotion.loadVoiceActions();if(token!==generation){next.destroy();return;}a=next;loadMs=performance.now()-started;view();await action($('action').value);a.setExpression($('expression').value,.85);status.textContent='Ready: '+(which==='new'?'Design B':'Previous model');$('expression-status').textContent='Custom facial controls: '+(a.designBExpressions?.length||0);raf=requestAnimationFrame(frame);
+}
+function settle(){return new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));}
+$('model').onchange=()=>load($('model').value);$('action').onchange=()=>action($('action').value);$('expression').onchange=()=>a?.setExpression($('expression').value,.85);$('view').onchange=view;
+$('benchmark').onclick=async()=>{if(recording||benchmarking)return;benchmarking=true;$('benchmark').disabled=true;const results=[];
+ try{for(const which of ['old','new']){$('model').value=which;$('action').value='walk';await load(which);await settle();const samples=[];for(let i=0;i<180;i++){await new Promise(resolve=>requestAnimationFrame(now=>{const start=performance.now();a.renderFrame(now);if(i>=30)samples.push(performance.now()-start);resolve();}));}samples.sort((x,y)=>x-y);const result={model:which,loadMs,medianRenderMs:samples[Math.floor(samples.length*.5)],p95RenderMs:samples[Math.floor(samples.length*.95)],calls:a.renderer.info.render.calls,triangles:a.renderer.info.render.triangles};results.push(result);const row=document.createElement('tr');for(const value of [which,loadMs.toFixed(0)+' ms',result.medianRenderMs.toFixed(2)+' ms',result.calls]){const td=document.createElement('td');td.textContent=value;row.append(td);}$('results').append(row);}
+ download(new Blob([JSON.stringify(results,null,2)],{type:'application/json'}),'design-b-performance.json');status.textContent='Benchmark complete';
+ }catch(e){status.textContent='Benchmark failed: '+e.message;}finally{benchmarking=false;$('benchmark').disabled=false;}}
+$('reel').onclick=async()=>{if(recording||benchmarking)return;recording=true;$('reel').disabled=true;const chunks=[];const stream=canvas.captureStream(30);const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp9',videoBitsPerSecond:1800000});recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};const ended=new Promise(resolve=>recorder.onstop=resolve);recorder.start(1000);
+ try{const sequence=[['walk',3000],['dance',10000],['garden',16000],['heart_pose',3400],['pushup',8000]];for(const [name,duration] of sequence){$('action').value=name;status.textContent='Recording '+name;await action(name);await new Promise(resolve=>setTimeout(resolve,duration));}
+  for(const name of ['smile','mad','surprised','wink','eye_roll']){$('view').value='face';view();await action('idle');a.setExpression(name,.85);$('speech').checked=true;status.textContent='Recording face: '+name;await new Promise(resolve=>setTimeout(resolve,1200));}
+ }finally{recorder.stop();await ended;stream.getTracks().forEach(track=>track.stop());const blob=new Blob(chunks,{type:'video/webm'});download(blob,'crimson-design-b-motion.webm');$('video').src=URL.createObjectURL(blob);$('video').hidden=false;status.textContent='Motion reel ready';recording=false;$('reel').disabled=false;}}
+$('snapshot').onclick=()=>canvas.toBlob(blob=>download(blob,'crimson-design-b-runtime.png'));
+load('new').catch(e=>{status.textContent='Load failed: '+e.message;console.error(e);});
+</script></html>
