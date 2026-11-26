@@ -10,20 +10,71 @@
   if(Date.now()-c.transcriptAt>20000 || /\b(?:don't|do not|never|stop|without|not|no)\b/.test(request))return false;
   const prefix='(?:^|[.!?,]\\s*|\\band\\s+)(?:(?:hey )?(?:seraphina|crimson|demon queen),?\\s+)?(?:(?:can|could|would|will) you\\s+)?(?:please\\s+)?';
   const suffix='(?:\\s+(?:for me|please|once|a little|now))*[.!?]*$';
-  return new RegExp(prefix+requestedActions[action]+suffix).test(request);
+  if (new RegExp(prefix+requestedActions[action]+suffix).test(request)) return true;
+  const command = {
+    bow: ["お辞儀(?:して|してください)", "झुको|झुक जाओ|झुकिए"],
+    stretch: ["伸び(?:をして|をしてください)", "स्ट्रेच करो|स्ट्रेच कीजिए"],
+    jump: ["ジャンプ(?:して|してください)|跳んで(?:ください)?", "कूदो|कूद जाओ|कूदिए"],
+    wing_flare: ["翼を(?:広げて|広げてください)", "पंख फैलाओ|पंख फैलाइए"]
+  }[action];
+  return command?.some(pattern =>
+    new RegExp("^(?:お願い[、 ]*|कृपया\\s+)?(?:" + pattern + ")[。！？?!.।]*$").test(request)
+  ) === true;
  }
  const contextualActions=new Set(['nod','head_shake','tilt','lean_in','chuckle','victory','regal_lift','wave']);
+ const faceCues = new Set(["neutral", "smile", "blush", "shy", "laugh", "surprised", "mad", "pout", "proud", "smirk"]);
+
+ function clearAvatarCues(c) {
+   for (const cancel of c?.cueCancels || []) cancel();
+   if (c) c.startCue = null;
+ }
+
+ function waitForPlayback(s, c) {
+   if (!s.audio) return Promise.resolve(false);
+   return new Promise(resolve => {
+     let timer;
+     let expiry;
+     const finish = ready => {
+       clearTimeout(timer);
+       clearTimeout(expiry);
+       c.cueCancels.delete(cancel);
+       if (c.startCue === schedule) c.startCue = null;
+       resolve(ready);
+     };
+     const cancel = () => finish(false);
+     const schedule = startAt => {
+       if (startAt == null) return finish(false);
+       if (c.startCue === schedule) c.startCue = null;
+       timer = setTimeout(() => finish(session === s && s.connection === c),
+         Math.max(0, (startAt - s.audio.currentTime) * 1000));
+     };
+     c.cueCancels.add(cancel);
+     c.startCue = schedule;
+     expiry = setTimeout(cancel, (playbackLimitSeconds + 3) * 1000);
+   });
+ }
+
  async function handleMotionTool(s,c,tool){
-  const action=tool.args?.action;
-  const explicit=Object.hasOwn(requestedActions,action);
-  if(tool.name!=='animate_companion'||(!explicit&&!contextualActions.has(action)))return {played:false};
+  const { action, expression } = tool.args || {};
+  const explicit = typeof action === "string" && Object.hasOwn(requestedActions, action);
+  const cueTool = tool.name === "perform_companion_cue";
+  if ((!cueTool && tool.name !== "animate_companion") || (!action && !expression) ||
+      (action && !explicit && !contextualActions.has(action)) ||
+      (expression && !faceCues.has(expression))) return {played:false};
   if(c.motionUsed||(explicit&&!isSpokenRequest(c,action)))return {played:false};
   c.motionUsed=true;
   try{
+   const synchronized = cueTool && (!explicit || Boolean(expression));
+   let target;
+   if (synchronized) {
+     const playback = waitForPlayback(s, c);
+     target = await deadline(message(s, "WAIFU_AI_ACTION", { selectTarget: true }), 1500, "AVATAR_TIMEOUT");
+     if (!await playback || session !== s || s.connection !== c || !c.pendingTools.has(tool.id)) return {played:false};
+   }
    let timeout;
    try {
     await Promise.race([
-     message(s,'WAIFU_AI_ACTION',{action,provenance:explicit?'explicit':'contextual'}),
+     message(s,'WAIFU_AI_ACTION',{action, expression, targetTabId: target?.tabId, provenance:explicit?'explicit':'contextual'}),
      new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Animation timed out')),1500);})
     ]);
    } finally {clearTimeout(timeout);}
@@ -124,6 +175,7 @@
  }
 
  function clearPlayback(s) {
+   clearAvatarCues(s.connection);
    for (const source of s.sources) {
      source.onended = null;
      try { source.stop(); } catch {}
@@ -164,6 +216,7 @@
  function disposeConnection(s) {
    const c = s.connection;
    if (!c) return;
+   clearAvatarCues(c);
    s.connection = null;
    c.ready = false;
    clearTimeout(c.handshakeTimer);
@@ -209,6 +262,7 @@
      }
    };
    source.start(startAt);
+   s.connection?.startCue?.(startAt);
  }
 
  async function captureStream(s) {
@@ -433,6 +487,7 @@
      catch { diagnostic(s, "audio", "INVALID_PCM", c); }
    }
    if (content?.turnComplete) {
+     c.startCue?.(null);
      c.motionUsed = false;
      c.transcript = "";
    }
@@ -445,6 +500,7 @@
    const c = s.connection = {
      socket, requestId: ticket.requestId, character: s.character,
      attemptedResume: Boolean(handle), ready: false, pendingTools: new Set(),
+     cueCancels: new Set(),
      messages: Promise.resolve()
    };
    const expiresAt = Date.parse(ticket.expiresAt);
@@ -500,7 +556,7 @@
      const handle = s.handle;
      stage = "ticket";
      const ticket = await deadline(message(s, "CLOUD_VOICE_TOKEN", {
-       motionVersion: 2, resumptionHandle: handle
+       motionVersion: 3, resumptionHandle: handle
      }), 29000, "TICKET_TIMEOUT");
      if (!current()) return;
      if (ticket.model !== "gemini-3.8-live" || !ticket.token ||

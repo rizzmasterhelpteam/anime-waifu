@@ -65,6 +65,10 @@ async function endpointChecks(){
   assert.equal(tool.parametersJsonSchema.properties.action.enum.includes('wing_flare'),character==='demon_queen');
   assert.equal((await request({character,motionVersion:2})).status,200);
   assert.equal(providerConfig.liveConnectConstraints.config.realtimeInputConfig.activityHandling,'NO_INTERRUPTION');
+  assert.equal((await request({character,motionVersion:3})).status,200);
+  const cue = providerConfig.liveConnectConstraints.config.tools[0].functionDeclarations[0];
+  assert.equal(cue.name,'perform_companion_cue');
+  assert.equal(cue.parametersJsonSchema.properties.expression.enum.includes('blush'),character!=='demon_queen');
  }
  assert.equal((await handler(new Request('https://test.invalid',{method:'OPTIONS'}))).status,204);
  providerStatus=429;
@@ -197,13 +201,13 @@ async function voiceAuthRefreshChecks(){
 async function audioAndCallChecks(){
  let tracksStopped=0,playbackStopped=0,socket,clock=0,voiceListener,permission='prompt';
  let capture,releaseMotion,stallMotion=false,micRequests=0,releaseMicrophone;
- const timers=new Map(),tokenRequests=[];
+ const timers=new Map(),tokenRequests=[],avatarCues=[];
  const track={enabled:true,readyState:'live',addEventListener(){},stop(){tracksStopped++;}},stream={getTracks:()=>[track],getAudioTracks:()=>[track]};
- let audio;
+ let audio, lastSource;
  class AudioContext{constructor(){audio=this;this.state='running';this.sampleRate=16000;this.currentTime=0;this.destination={};this.audioWorklet={addModule:async()=>{}};}
   async resume(){} async close(){}createMediaStreamSource(){return{connect(){},disconnect(){}};}createBuffer(){return{copyToChannel(){},duration:0.02};}
   createAnalyser(){return{connect(){},getFloatTimeDomainData(){}};}
-  createBufferSource(){return{connect(){},disconnect(){},start(){},stop(){playbackStopped++;}};}}
+  createBufferSource(){return lastSource={connect(){},disconnect(){},start(){},stop(){playbackStopped++;}};}}
  class WebSocket{static OPEN=1;constructor(url){socket=this;this.url=url;this.readyState=1;this.bufferedAmount=0;this.sent=[];}send(s){this.sent.push(JSON.parse(s));}close(){this.readyState=3;}}
  const context={window:{addEventListener(){}},navigator:{permissions:{query:async()=>({state:'prompt'})},mediaDevices:{getUserMedia:async()=>{
   micRequests++;
@@ -219,6 +223,8 @@ async function audioAndCallChecks(){
  const runtimeMessage=context.chrome.runtime.sendMessage;
  context.chrome.runtime.sendMessage=async msg=>{
   if(msg.type==='CLOUD_VOICE_TOKEN')tokenRequests.push(msg);
+  if(msg.selectTarget)return {ok:true,tabId:42};
+  if(msg.expression)avatarCues.push(msg);
   if(stallMotion&&msg.type==='WAIFU_AI_ACTION'&&msg.action){
    return new Promise(resolve=>{releaseMotion=()=>resolve({ok:true});});
   }
@@ -260,6 +266,24 @@ async function audioAndCallChecks(){
  assert.equal(await callMotion('jump'),false,'One request may only trigger one gesture');
  await receive({serverContent:{turnComplete:true}});
  assert.equal(await callMotion('tilt'),true,'A conversational gesture can play without a direct request');
+ await receive({serverContent:{turnComplete:true}});
+ await receive({serverContent:{inputTranscription:{text:'ジャンプしてください。',finished:true}}});
+ assert.equal(await callMotion('jump'),true);
+ await receive({serverContent:{turnComplete:true}});
+ await receive({serverContent:{inputTranscription:{text:'कृपया कूदिए।',finished:true}}});
+ assert.equal(await callMotion('jump'),true);
+ await receive({serverContent:{turnComplete:true}});
+ await receive({toolCall:{functionCalls:[{id:'face',name:'perform_companion_cue',args:{action:'tilt',expression:'proud'}}]}});
+ assert.equal(avatarCues.length,0);
+ await receive({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:codec.encodePCM(new Float32Array(480))}}]}}});
+ const scheduledCue=[...timers.values()].find(timer=>timer.delay===15);
+ assert(scheduledCue,'Schedule the combined cue at the PCM source start');
+ scheduledCue.fn();
+ await new Promise(r=>setImmediate(r));
+ assert.equal(avatarCues[0].expression,'proud');
+ assert.equal(avatarCues[0].action,'tilt');
+ assert.equal(avatarCues[0].targetTabId,42);
+ lastSource.onended();
  socket.bufferedAmount=160000;
  capture.port.onmessage({data:new Float32Array(1600)});
  assert.equal(socket.readyState,1,'Brief microphone congestion must preserve the connection');
@@ -307,7 +331,7 @@ async function audioAndCallChecks(){
  await new Promise(r=>setImmediate(r));
  assert.notEqual(socket,previousSocket);
  assert.equal(tokenRequests.at(-1).resumptionHandle,'resume-test');
- assert.equal(tokenRequests.at(-1).motionVersion,2);
+ assert.equal(tokenRequests.at(-1).motionVersion,3);
  assert.equal(command('status').state,'reconnecting');
  assert.equal(micRequests,2,'A network reconnect must not request microphone permission');
  await receive({setupComplete:{}});

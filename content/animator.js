@@ -514,7 +514,13 @@
     }
 
     setExpression(name, weight = 1.0) {
-      this.apiExpression = name || null;
+      const next = name || "neutral";
+      if (next !== "neutral") this.visibleExpression = next;
+      this.expressionTransition = {
+        start: performance.now(),
+        from: this.visibleExpressionWeight || 0
+      };
+      this.apiExpression = next;
       this.apiExpressionWeight = clamp(Number(weight) || 0, 0, 1);
       if (["blush", "shy", "embarrassed"].includes(this.apiExpression)) {
         this.blushWeight = this.apiExpressionWeight * (this.apiExpression === "blush" ? 1.0 : this.apiExpression === "embarrassed" ? 0.95 : 0.65);
@@ -1090,10 +1096,21 @@
         }
       }
 
+      if (this.expressionTransition) {
+        const t = clamp((now - this.expressionTransition.start) / 155, 0, 1);
+        const target = this.apiExpression === "neutral" ? 0 : this.apiExpressionWeight;
+        this.visibleExpressionWeight = this.expressionTransition.from +
+          (target - this.expressionTransition.from) * t * t * (3 - 2 * t);
+      }
+      if (frame.key === "idle" && !frame.blink) this.drawVoiceExpression(ctx, drawW, drawH);
+
       // 2D Cheek Blush Overlay in face coordinate space
-      if (this.blushWeight > 0.02 && this.modelKey !== "demon_queen") {
+      const faceBlush = ["blush", "shy", "embarrassed"].includes(this.visibleExpression)
+        ? this.visibleExpressionWeight * (this.visibleExpression === "shy" ? .65 : 1)
+        : this.blushWeight;
+      if (faceBlush > 0.02 && frame.key === "idle" && this.modelKey !== "demon_queen") {
         const crimson = this.modelKey === "gothic_red" || this.modelKey === "crimson";
-        const alpha = clamp(this.blushWeight * 0.65, 0, 0.7);
+        const alpha = clamp(faceBlush * 0.65, 0, 0.7);
         const cheekY = -drawH + ((crimson ? 205 : 159) / 600) * drawH;
         const leftCheekX = -drawW * 0.5 + ((crimson ? 185 : 180) / 460) * drawW;
         const rightCheekX = -drawW * 0.5 + ((crimson ? 275 : 280) / 460) * drawW;
@@ -1119,6 +1136,44 @@
         this.drawSpeechMouth(ctx, drawW, drawH, frame.key, activeImg);
       }
 
+      ctx.restore();
+    }
+
+    drawVoiceExpression(ctx, width, height) {
+      const weight = this.visibleExpressionWeight || 0;
+      const cue = this.visibleExpression;
+      if (weight < .02 || !["mad", "pout", "surprised", "smirk", "proud", "laugh", "smile", "shy"].includes(cue)) return;
+
+      const eyes = RED_EYE_ROIS[this.modelKey] || EYE_ROIS;
+      const queen = this.modelKey === "demon_queen";
+      const eyeReaction = ["mad", "pout", "surprised", "smirk", "proud"].includes(cue);
+      ctx.save();
+      ctx.translate(-width / 2, -height);
+      ctx.scale(width / 460, height / 600);
+      ctx.globalAlpha = weight * .75;
+      ctx.strokeStyle = queen ? "#542839" : this.modelKey === "gothic_red" ? "#662c42" : "#77608e";
+      ctx.lineWidth = 2.5;
+      ctx.lineCap = "round";
+      if (eyeReaction) {
+        eyes.forEach((eye, i) => {
+          const x = eye.x0 + eye.w / 2;
+          const y = eye.y0 + (cue === "surprised" ? -1 : 4);
+          const slant = cue === "mad" ? (i === 0 ? 6 : -6) : cue === "pout" ? (i === 0 ? -3 : 3) : 0;
+          ctx.beginPath();
+          ctx.moveTo(x - 9, y - slant);
+          ctx.quadraticCurveTo(x, y - (cue === "surprised" ? 7 : 3), x + 9, y + slant);
+          ctx.stroke();
+        });
+      } else if (!queen) {
+        eyes.forEach(eye => {
+          const x = eye.x0 + eye.w / 2;
+          const y = eye.y0 + eye.h * .79;
+          ctx.beginPath();
+          ctx.moveTo(x - 8, y + 1);
+          ctx.quadraticCurveTo(x, y + (cue === "shy" ? 5 : -4), x + 8, y + 1);
+          ctx.stroke();
+        });
+      }
       ctx.restore();
     }
 

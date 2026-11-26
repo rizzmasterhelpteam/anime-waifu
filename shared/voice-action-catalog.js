@@ -76,7 +76,7 @@
     },
     "2d": {
       demon_queen: {
-        expressions: {},
+        expressions: { neutral:true, proud:true, smirk:true, surprised:true, mad:true },
         gestures: { nod:true, head_shake:true, lean_in:true, regal_lift:true, tilt:true, wave:true, wing_flare:true },
         physical: { bow:true, stretch:true, jump:true }
       },
@@ -204,7 +204,7 @@
       let validatedExpression = null;
       if (expressionId) {
         const exprSpec = EXPRESSIONS[expressionId];
-        if (!exprSpec) {
+        if (!Object.hasOwn(EXPRESSIONS, expressionId) || !this.isActionSupported(expressionId)) {
           return { ok: false, error: `Unknown expression ID: ${expressionId}` };
         }
         const exprIntensity = Math.max(0.1, Math.min(1.0, Number(request.expressionWeight ?? request.intensity) || 0.85));

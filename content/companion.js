@@ -1917,13 +1917,7 @@
           return;
         }
 
-        if (val.expression && typeof animator.setExpression === "function") {
-          animator.setExpression(val.expression.id, val.expression.intensity);
-          clearTimeout(activeVoiceExpressionTimer);
-          activeVoiceExpressionTimer = setTimeout(() => {
-            if (animator) animator.setExpression("neutral", 0);
-          }, val.expression.duration * 1000);
-        }
+
 
         if (val.action && val.action.kind !== "expression") {
           if (!settings.microMotion) {
@@ -1960,6 +1954,13 @@
               cancelActiveVoiceAction();
             }
           }, Math.max(val.action.duration * 1000, (animator.voiceAction?.until || 0) - performance.now() + 450));
+        }
+        if (val.expression && typeof animator.setExpression === "function") {
+          animator.setExpression(val.expression.id, val.expression.intensity);
+          clearTimeout(activeVoiceExpressionTimer);
+          activeVoiceExpressionTimer = setTimeout(() => {
+            if (animator) animator.setExpression("neutral", 0);
+          }, val.expression.duration * 1000);
         }
       } else if (msg.pose) {
         triggerTemporaryPose(msg.pose, msg.durationMs || 4200, msg.bubble || null);

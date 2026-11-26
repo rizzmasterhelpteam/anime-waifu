@@ -19,6 +19,17 @@ const requestedMotions = {
  demon_queen:['bow','stretch','jump','wing_flare']
 };
 
+const faceCues = {
+  seraphina: ["neutral", "smile", "blush", "shy", "laugh", "surprised", "mad"],
+  gothic_red: ["neutral", "smile", "blush", "shy", "laugh", "surprised", "mad", "pout"],
+  demon_queen: ["neutral", "proud", "smirk", "surprised", "mad"]
+};
+const vocalDirection = {
+  seraphina: "Reassure with softer volume and slower phrasing, lift pitch and brighten on good news, and pause playfully before a tease.",
+  gothic_red: "Alternate bright confident emphasis with softer, hesitant phrasing when flustered. Give pouts a brief pause and a falling inflection.",
+  demon_queen: "Keep your regal register, with dry amused emphasis, deliberate pauses for approval, and shorter, sharper phrasing for mock irritation."
+};
+
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, apikey, content-type",
@@ -114,11 +125,12 @@ Deno.serve(async req => {
 
     stage = "provider";
     const character = input.character as keyof typeof personalities;
-    const finishReplies = input.motionVersion === 2;
+    const avatarCues = input.motionVersion === 3;
+    const finishReplies = avatarCues || input.motionVersion === 2;
     const motionEnabled = finishReplies || input.motionVersion === 1;
     const motions = [...conversationalMotions[character], ...requestedMotions[character]];
     const instructions = motionEnabled
-      ? 'Use animate_companion sparingly, at most once per reply. Choose a gesture that fits what the user just said or what you are about to say. Call it before speaking so the movement can accompany your voice. Stay still when no gesture adds anything. Your usual gestures are ' +
+      ? 'Use ' + (avatarCues ? 'perform_companion_cue' : 'animate_companion') + ' sparingly, at most once per reply. Choose a gesture that fits what the user just said or what you are about to say. Call it before speaking so the movement can accompany your voice. Stay still when no gesture adds anything. Your usual gestures are ' +
         conversationalMotions[character].join(', ') + '. Only use ' + requestedMotions[character].join(', ') +
         ' when the user directly asks you to perform that action. If the tool declines, do not claim you performed it. Never narrate the tool call. Keep listening while the gesture plays.'
       : "";
@@ -128,15 +140,24 @@ Deno.serve(async req => {
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: {
         voiceName: character === "gothic_red" ? "Leda" : motionEnabled && character === "demon_queen" ? "Kore" : "Sulafat"
       } } },
-      systemInstruction: sharedPersonality + "\n\n" + personalities[character] + "\n\n" + instructions,
+      systemInstruction: [sharedPersonality, personalities[character], avatarCues ? vocalDirection[character] : "", instructions,
+        avatarCues ? "You speak through a visible 2D avatar and can control her face and body with perform_companion_cue. Use expression for visible emotion, such as blush when flustered or surprise when startled. Let the voice convey that same emotion through phrasing, pitch, pace and emphasis. Send an expression, a supported action, or both in a single call just before the emotional line. If the user asks you to perform a supported movement, use the tool to do it. Never speak stage directions or claim success before the app accepts the cue." : ""
+      ].join("\n\n"),
       ...(motionEnabled ? {
         sessionResumption: typeof handle === "string" && handle.length > 0 && handle.length <= 900 ? { handle } : {},
         inputAudioTranscription: {},
         tools: [{ functionDeclarations: [{
-          name: "animate_companion", behavior: Behavior.NON_BLOCKING,
-          description: "Play a gesture on this companion during the conversation.",
+          name: avatarCues ? "perform_companion_cue" : "animate_companion", behavior: Behavior.NON_BLOCKING,
+          description: avatarCues
+            ? "Set a visible facial expression, play an approved body action, or do both together."
+            : "Play a gesture on this companion during the conversation.",
           parametersJsonSchema: {
-            type: "object", properties: { action: { type: "string", enum: motions } }, required: ["action"]
+            type: "object",
+            properties: {
+              action: { type: "string", enum: motions },
+              ...(avatarCues ? { expression: { type: "string", enum: faceCues[character] } } : {})
+            },
+            ...(avatarCues ? {} : { required: ["action"] })
           }
         }] }]
       } : {}),

@@ -435,8 +435,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
       try {
-        if (msg.type === "WAIFU_AI_ACTION" && msg.action) {
+        if (msg.type === "WAIFU_AI_ACTION" && (msg.action || msg.expression || msg.selectTarget)) {
           const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+          if (msg.selectTarget) {
+            sendResponse(tab?.id != null && /^https?:\/\//i.test(tab.url || "")
+              ? { ok: true, tabId: tab.id } : { ok: false, error: "Open a tab with the companion visible" });
+            return;
+          }
+          if (msg.targetTabId != null && msg.targetTabId !== tab?.id) {
+            sendResponse({ ok: false, error: "The active tab changed" });
+            return;
+          }
           const result = tab?.id != null && /^https?:\/\//i.test(tab.url || "")
             ? await chrome.tabs.sendMessage(tab.id, msg).catch(() => null) : null;
           sendResponse(result || { ok: false, error: "Open a tab with the companion visible" });
