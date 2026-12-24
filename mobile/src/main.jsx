@@ -1,0 +1,1210 @@
+import React, { useState, useLayoutEffect, useEffect, useRef, useCallback } from "react";
+import { createRoot } from "react-dom/client";
+import { App as CapacitorApp } from "@capacitor/app";
+import { Browser } from "@capacitor/browser";
+import {
+  ArrowLeft,
+  ArrowRight,
+  UserCircle,
+  CaretRight,
+  SignOut,
+  Trash,
+  Storefront, Wallet, Crown, GearSix,
+  X,
+
+  Check,
+  SpeakerHigh,
+  HandWaving,
+} from "@phosphor-icons/react";
+import {
+  cloud,
+  api,
+  Native,
+  isAndroid,
+  androidPackageName,
+  androidAuthRedirect,
+  loadRuntime,
+  loadPreferences,
+  savePreferences,
+  googleSignIn,
+  finishOAuth,
+  verifyPurchases,
+  fetchAccess,
+  configureReminders,
+  refreshReminders,
+} from "./platform";
+import { characters, characterById, defaultSettings } from "./characters";
+import World from "./World";
+import "./styles.css";
+import "./commerce.css";
+import Onboarding from "./Onboarding";
+import Reminders from "./Reminders";
+import Commerce, { ownsCharacter, plusSku, proSku, shopSkus } from "./Commerce";
+
+const website = "https://anime-waifu-tawny.vercel.app";
+function Row({ label, value, onClick, children, icon: Icon }) {
+  const content = (
+    <>
+      {Icon && <Icon />}
+      <span>{label}</span>
+      {children || (
+        <span className="row-value">
+          {value}
+          <CaretRight />
+        </span>
+      )}
+    </>
+  );
+  return onClick ? (
+    <button className="setting-row" onClick={onClick}>
+      {content}
+    </button>
+  ) : (
+    <div className="setting-row">{content}</div>
+  );
+}
+function Toggle({ label, value, onChange, icon }) {
+  return (
+    <Row label={label} icon={icon}>
+      <button
+        role="switch"
+        aria-checked={value}
+        aria-label={label}
+        className={"toggle " + (value ? "on" : "")}
+        onClick={onChange}
+      >
+        <span />
+      </button>
+    </Row>
+  );
+}
+function Brand() {
+  return (
+    <div className="brand">
+      <img src="/buddy.png" width="36" height="36" alt="" />
+      Anime Buddy
+    </div>
+  );
+}
+const restorableScreens = ["world", "characters", "account", "settings", "floating", "plans", "shop", "balance", "help"];
+
+function Application() {
+  const [demoOnboarding,setDemoOnboarding]=useState(false);
+  const [keepIntro,setKeepIntro]=useState(false);
+  const [onboardingBack,setOnboardingBack]=useState(0);
+  const [selectedPlan,setSelectedPlan]=useState(plusSku);
+  const [roomReady, setRoomReady] = useState(false);
+  const [screen, showScreen] = useState(null);
+  const history = useRef([]), pendingScroll = useRef(0), roomBack = useRef(null);
+  function setScreen(target) {
+    history.current = [];
+    pendingScroll.current = 0;
+    showScreen(target);
+  }
+  const [settings, setSettings] = useState(defaultSettings),
+    [session, setSession] = useState(null);
+  const [boot, setBoot] = useState(false),
+    [debug, setDebug] = useState(false),
+    [preview, setPreview] = useState(false);
+  const [notice, setNotice] = useState(""),
+    [busy, setBusy] = useState(false),
+    [access, setAccess] = useState({ active: false, remainingSeconds: 0 });
+  const [offers, setOffers] = useState({}),
+    [shopTab, setShopTab] = useState("characters"),
+    [voiceConnected, setVoiceConnected] = useState(false);
+  const [authMode, setAuthMode] = useState("signin"),
+    [showPassword, setShowPassword] = useState(false);
+  const [memory, setMemory] = useState([]);
+  const [legacyNotes, setLegacyNotes] = useState(null);
+  const [editingNote, setEditingNote] = useState(null);
+  const [floatingVoiceRequest, setFloatingVoiceRequest] = useState(false);
+  const actionBusy = useRef(false),
+    sessionRef = useRef(null),
+    settingsRef = useRef(settings),
+    voiceId = useRef(null);
+  sessionRef.current = session;
+  settingsRef.current = settings;
+  const character = characterById(settings.character);
+  const applyVoiceBalance = useCallback(balance => setAccess(previous => ({...previous, ...balance})), []);
+  const notify = (message) => setNotice(message);
+  function changeSettings(change) {
+    setSettings((previous) => {
+      const next = { ...previous, ...change };
+      savePreferences(next).catch((error) => notify(error.message));
+      return next;
+    });
+  }
+  async function task(work) {
+    if (actionBusy.current) return;
+    actionBusy.current = true;
+    setBusy(true);
+    try {
+      return await work();
+    } catch (error) {
+      notify(error.message || "Please try again.");
+    } finally {
+      actionBusy.current = false;
+      setBusy(false);
+    }
+  }
+  async function refreshAccess(user = sessionRef.current?.user) {
+    if (!user) {
+      setAccess({ active: false, remainingSeconds: 0 });
+      return null;
+    }
+    const value = await fetchAccess();
+    if (sessionRef.current && sessionRef.current.user.id !== user.id) return null;
+    setAccess(value);
+    if (isAndroid && settingsRef.current.floating) {
+      await Native.setOverlay({
+        enabled: value.active && ownsCharacter(value, settingsRef.current.character),
+        character: settingsRef.current.character,
+        size: settingsRef.current.size,
+        expiresAt: value.expiresAt,
+      });
+      if (!value.active) changeSettings({ floating: false });
+    }
+    return value;
+  }
+  function signedInScreen(value, fallback = "characters") {
+    if (value?.onboardingEnabled && !value.active && !(value.purchasedSeconds > 0)) {
+      return value.onboardingComplete ? "onboarding-plans" : "onboarding";
+    }
+    return fallback;
+  }
+
+  function showOnboardingPlans() {
+    setKeepIntro(true);
+    navigate("onboarding-plans");
+  }
+
+  function closeOnboarding() {
+    if (demoOnboarding) {
+      setDemoOnboarding(false);
+      setKeepIntro(false);
+      setScreen(sessionRef.current ? "account" : "auth");
+      setSelectedPlan(plusSku);
+    } else {
+      if (confirm("Sign out of Anime Buddy?")) {
+        cloud.auth.signOut().catch(error=>notify(error.message));
+      }
+    }
+  }
+
+  function backFromOnboardingPlans() {
+    if (keepIntro || demoOnboarding) navigate("onboarding");
+    else closeOnboarding();
+  }
+
+  function navigate(target) {
+    setNotice("");
+    if (target === screen) return;
+    if (["auth","world","characters"].includes(target)) return setScreen(target);
+    const previous = history.current.findIndex(entry => entry.screen === target);
+    if (previous >= 0) {
+      pendingScroll.current = history.current[previous].scroll;
+      history.current.length = previous;
+    } else {
+      if (screen) history.current.push({ screen, scroll: window.scrollY });
+      pendingScroll.current = 0;
+    }
+    showScreen(target);
+  }
+  function goBack() {
+    setNotice("");
+    if (screen === "memory" && editingNote) { setEditingNote(null); return; }
+    if (screen === "world" && roomBack.current?.()) return;
+    const previous = history.current.pop();
+    pendingScroll.current = previous?.scroll || 0;
+    const fallback = {floating:"settings",memory:"settings",reminders:"settings",chat:"world",help:"settings",upgrade:"plans",
+      shop:"characters",balance:"account",plans:"account",membership:"account"};
+    showScreen(previous?.screen || (session || preview ? fallback[screen] || "characters" : "auth"));
+  }
+  function openSettings() { navigate("settings"); }
+  useLayoutEffect(() => {
+    window.scrollTo(0, pendingScroll.current);
+    pendingScroll.current = 0;
+  }, [screen]);
+  useEffect(() => {
+    if (!boot) return;
+    configureReminders(session?.user.id || null,settings.reminders,character.id)
+      .catch(error=>{if(settings.reminders?.enabled)notify(error.message);});
+  },[boot,session?.user.id,settings.reminders,character.id]);
+  useEffect(() => {
+    if (!isAndroid || !boot) return;
+    Native.setBehavior({
+      behavior: settings.behavior,
+    }).catch(() => {});
+  }, [boot, settings.behavior]);
+
+  useEffect(() => {
+    if (!isAndroid) return;
+    let listening = true;
+    const startVoice = () => {
+      Native.takeFloatingVoiceRequest().then(({ requested }) => {
+        if (!requested || !listening) return;
+        if (!session || access.remainingSeconds <= 0 || !ownsCharacter(access, settingsRef.current.character)) {
+          Native.floatingVoiceUnavailable().catch(() => {});
+          return;
+        }
+        setFloatingVoiceRequest(true);
+        setScreen("world");
+      }).catch(() => {});
+    };
+    const changeMode = ({ type }) =>
+      changeSettings({ behavior: type.endsWith("calm") ? "calm" : "playful" });
+    window.addEventListener("assistant-voice-start", startVoice);
+    window.addEventListener("assistant-mode-calm", changeMode);
+    window.addEventListener("assistant-mode-playful", changeMode);
+    startVoice();
+    return () => {
+      listening = false;
+      window.removeEventListener("assistant-voice-start", startVoice);
+      window.removeEventListener("assistant-mode-calm", changeMode);
+      window.removeEventListener("assistant-mode-playful", changeMode);
+    };
+  }, [session, access]);
+  async function external(path) {
+    await Browser.open({ url: website + "/" + path });
+  }
+
+  useEffect(() => {
+    let alive = true,
+      authListener,
+      urlListener,
+      appListener,
+      purchaseListener;
+    (async () => {
+      const [saved, auth, , launch] = await Promise.all([
+        loadPreferences(),
+        cloud.auth.getSession(),
+        loadRuntime(),
+        isAndroid ? CapacitorApp.getLaunchUrl() : null,
+      ]);
+      if (!alive) return;
+      if (auth.error) throw auth.error;
+      let lastPage;
+      if (auth.data.session) {
+        try {
+          lastPage = JSON.parse(localStorage.getItem("buddy-page:" + auth.data.session.user.id));
+        } catch {}
+      }
+      const restoredCharacter = characters.find((c) => c.id === (lastPage?.character || saved.lastOpenedCharacter));
+      const restoredSettings = { ...defaultSettings, ...saved, ...(restoredCharacter ? { character: restoredCharacter.id } : {}) };
+      settingsRef.current = restoredSettings;
+      setSettings(restoredSettings);
+      setSession(auth.data.session);
+      if (isAndroid) {
+        const status = await Native.status();
+        setDebug(status.debug);
+        setSettings((previous) => ({
+          ...previous,
+          floating: status.overlayEnabled,
+        }));
+
+      } else setDebug(import.meta.env.DEV);
+
+      if (!launch?.url && auth.data.session) {
+        try {
+          const value = await refreshAccess(auth.data.session.user);
+          if (lastPage?.tab === "hours") setShopTab("hours");
+          const canOpenRoom = restoredCharacter && ownsCharacter(value, restoredCharacter.id);
+          const target = restorableScreens.includes(lastPage?.screen)
+            ? lastPage.screen : canOpenRoom ? "world" : "characters";
+          setScreen(signedInScreen(value, target === "world" && !canOpenRoom ? "characters" : target));
+        } catch (error) {
+          setScreen("membership");
+          notify(error.message);
+        }
+      } else if (!launch?.url) {
+        setScreen("auth");
+      }
+      authListener = cloud.auth.onAuthStateChange((event, next) => {
+        if (!alive) return;
+        setSession(next);
+        if (event === "SIGNED_OUT") {
+          configureReminders(null,{},"seraphina").catch(()=>{});
+          if (isAndroid) Native.setOverlay({ enabled: false }).catch(() => {});
+          changeSettings({ floating: false });
+          setKeepIntro(false);
+          setDemoOnboarding(false);
+          setAuthMode("signin");
+          setSelectedPlan(plusSku);
+          setMemory([]);
+          setLegacyNotes(null);
+          setEditingNote(null);
+          setPreview(false);
+          setAccess({ active: false, remainingSeconds: 0 });
+          setScreen("auth");
+        }
+        if (event === "PASSWORD_RECOVERY") {
+          setAuthMode("update");
+          setScreen("auth");
+        }
+      }).data.subscription;
+      if (isAndroid) {
+        urlListener = await CapacitorApp.addListener("appUrlOpen", ({ url }) =>
+          task(async () => {
+            const recovery = await finishOAuth(url);
+            const { data } = await cloud.auth.getSession();
+            setSession(data.session);
+            if (recovery) {
+              setAuthMode("update");
+              setScreen("auth");
+              return;
+            }
+            const value = await refreshAccess(data.session?.user);
+            setScreen(signedInScreen(value, value && restoredCharacter && ownsCharacter(value, restoredCharacter.id) ? "world" : "characters"));
+          }),
+        );
+        if (launch?.url) {
+          const recovery = await finishOAuth(launch.url);
+          const { data } = await cloud.auth.getSession();
+          setSession(data.session);
+          if (recovery) {
+            setAuthMode("update");
+            setScreen("auth");
+          } else {
+            const value = await refreshAccess(data.session?.user);
+            setScreen(signedInScreen(value, value && restoredCharacter && ownsCharacter(value, restoredCharacter.id) ? "world" : "characters"));
+          }
+        }
+        purchaseListener = await Native.addListener(
+          "purchaseUpdated",
+          (result) => {
+            if (!sessionRef.current) return;
+            task(async () => {
+              await verifyPurchases(result.purchases || []);
+              const value = await refreshAccess();
+              if (value) setAccess(value);
+            });
+          },
+        );
+        appListener = await CapacitorApp.addListener(
+          "appStateChange",
+          ({ isActive }) => {
+            if (isActive && sessionRef.current) {
+              refreshAccess().catch((error) => notify(error.message));
+              if (settingsRef.current.reminders?.enabled) refreshReminders().catch(()=>{});
+            }
+          },
+        );
+      }
+      if (alive) setBoot(true);
+    })().catch((error) => {
+      if (alive) notify(error.message);
+    });
+    return () => {
+      alive = false;
+      authListener?.unsubscribe();
+      urlListener?.remove();
+      appListener?.remove();
+      purchaseListener?.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isAndroid || !(["plans", "shop", "upgrade", "membership","onboarding-plans"].includes(screen) || voiceConnected)) return;
+    let disposed = false;
+    (async () => {
+      for (const sku of shopSkus) {
+        if (disposed) break;
+        const offer = await Native.product({ sku }).catch(() => null);
+        if (!disposed && offer) setOffers(previous => ({ ...previous, [sku]:offer }));
+      }
+    })();
+    return () => { disposed = true; };
+  }, [screen, voiceConnected]);
+
+  useEffect(() => {
+    if (!notice || !boot) return;
+    const timer = setTimeout(() => setNotice(""), 7000);
+    return () => clearTimeout(timer);
+  }, [notice, boot]);
+
+  const handleBack = useRef(null);
+  handleBack.current = () => {
+    if (screen === "onboarding") setOnboardingBack(value=>value+1);
+    else if (screen === "onboarding-plans" && keepIntro) backFromOnboardingPlans();
+    else if (screen === "auth" && ["signup","reset"].includes(authMode)) setAuthMode("signin");
+    else if (!screen || ["characters","auth","onboarding-plans"].includes(screen)) CapacitorApp.minimizeApp();
+    else goBack();
+  };
+  useEffect(() => {
+    if (!isAndroid) return;
+    const subscription = CapacitorApp.addListener("backButton", () => handleBack.current());
+    return () => { subscription.then(listener => listener.remove()); };
+  }, []);
+
+  useEffect(() => {
+    if (!voiceConnected || !session || access.checkoutEnabled) return;
+    const sessionId = crypto.randomUUID();
+    voiceId.current = sessionId;
+    let cancelled = false,
+      interval;
+    const beat = async () => {
+      try {
+        const value = await api("android-access", {
+          action: "heartbeat",
+          sessionId,
+        });
+        if (cancelled) return;
+        setAccess(value);
+        if (!value.active || value.remainingSeconds <= 0) {
+          setVoiceConnected(false);
+          if (!value.active) setScreen("membership");
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setVoiceConnected(false);
+          setScreen("account");
+          notify(error.message);
+        }
+      }
+    };
+    beat();
+    interval = setInterval(beat, 15000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      api("android-access", { action: "end", sessionId }).catch(() => {});
+      if (voiceId.current === sessionId) voiceId.current = null;
+    };
+  }, [voiceConnected, session?.user.id, access.checkoutEnabled]);
+
+  useEffect(() => { setShowPassword(false); }, [authMode, screen]);
+
+  async function authenticate(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    await task(async () => {
+      const email = String(form.get("email") || "").trim(),
+        password = String(form.get("password") || "");
+      let result;
+      if (authMode === "reset") {
+        result = await cloud.auth.resetPasswordForEmail(email, {
+          redirectTo: isAndroid
+            ? androidAuthRedirect
+            : location.origin,
+        });
+        if (result.error) throw result.error;
+        notify("Check your inbox for the password reset link.");
+        return;
+      }
+      if (authMode === "update")
+        result = await cloud.auth.updateUser({ password });
+      else if (authMode === "signup")
+        result = await cloud.auth.signUp({
+          email,
+          password,
+          options: {
+            emailRedirectTo: isAndroid
+              ? androidAuthRedirect
+              : location.origin,
+          },
+        });
+      else result = await cloud.auth.signInWithPassword({ email, password });
+      if (result.error) throw result.error;
+      const current =
+        result.data.session || (await cloud.auth.getSession()).data.session;
+      if (!current) {
+        notify("Check your email to confirm your account, then sign in.");
+        setAuthMode("signin");
+        return;
+      }
+      setSession(current);
+      const value = await refreshAccess(current.user);
+      setScreen(signedInScreen(value));
+    });
+  }
+  function openShop(tab = "characters") {
+    setShopTab(tab);
+    navigate("shop");
+  }
+  async function buy(sku) {
+    if (!session) {
+      setAuthMode("signin");
+      navigate("auth");
+      return;
+    }
+    return task(async () => {
+      if (!isAndroid) throw Error("Purchases are available in the Android app through Google Play.");
+      const current = await fetchAccess();
+      if (!current.checkoutEnabled && sku !== plusSku) throw Error("The new shop is not available for checkout yet.");
+      let oldToken;
+      if (sku === proSku && current.plan === "plus") {
+        const restored = await Native.restore();
+        const plus = restored.purchases?.find(item => item.state === 1 && item.products.includes(plusSku));
+        if (!plus) throw Error("Restore your Plus subscription with the original Play account first.");
+        await verifyPurchases([plus], true);
+        oldToken = plus.token;
+      }
+      if (sessionRef.current?.user.id !== session.user.id) throw Error("Sign in again before purchasing.");
+      const result = await Native.purchase({ userId: session.user.id, sku, oldToken });
+      if (result.cancelled) return;
+      if (sessionRef.current?.user.id !== session.user.id) throw Error("Restore the purchase from the original account.");
+      const value = await verifyPurchases(result.purchases, Boolean(current.checkoutEnabled));
+      setAccess(value);
+      if (screen === "onboarding-plans" && (value.active || value.purchasedSeconds > 0)) {
+        setKeepIntro(false);
+        changeSettings({character:"seraphina",lastOpenedCharacter:"seraphina"});
+        navigate("world");
+      } else if (!result.purchases?.some(item => item.state === 1 && item.products.includes(sku))) {
+        notify("Your payment is pending. Your purchase will appear after Google Play confirms it.");
+      } else if (screen === "upgrade") navigate("balance");
+      return value;
+    });
+  }
+  async function restore() {
+    if (!session) { setAuthMode("signin"); navigate("auth"); return; }
+    await task(async () => {
+      if (!isAndroid) throw Error("Restore purchases from the Android app.");
+      const value = await verifyPurchases((await Native.restore()).purchases);
+      setAccess(value);
+      if (screen === "onboarding-plans" && (value.active || value.purchasedSeconds > 0)) {
+        setKeepIntro(false);
+        changeSettings({character:"seraphina",lastOpenedCharacter:"seraphina"});
+        navigate("world");
+      } else notify("Purchases refreshed for this account.");
+    });
+  }
+  async function toggleFloating() {
+    await task(async () => {
+      if (!isAndroid)
+        throw Error("Floating characters are available in the Android app.");
+      if (!access.active && !preview)
+        throw Error("Activate your membership first.");
+      const result = await Native.setOverlay({
+        enabled: !settings.floating,
+        character: settings.character,
+        size: settings.size,
+        expiresAt: access.expiresAt,
+      });
+      changeSettings({ floating: result.enabled });
+      if (result.permissionRequired)
+        notify(
+          "Enable “Display over other apps”, then return and enable floating mode.",
+        );
+    });
+  }
+  async function openNotes() {
+    if (!session) throw Error("Sign in to see your conversation notes.");
+    const result = await api("android-access", {action:"memory",operation:"list",character:character.id});
+    if (sessionRef.current?.user.id !== session.user.id) return;
+    if (result.memoryVersion === 2) {
+      setLegacyNotes(null);
+      setMemory(result.notes);
+      setEditingNote(null);
+      navigate("memory");
+      return;
+    }
+    const { data, error } = await cloud
+      .from("companion_memory")
+      .select("notes")
+      .eq("user_id", session.user.id)
+      .maybeSingle();
+    if (error) throw error;
+    if (sessionRef.current?.user.id !== session.user.id) return;
+    setLegacyNotes(data?.notes || "");
+    setMemory((data?.notes || "").split("\n").map(note => ({note,scope:"shared"})));
+    setEditingNote(null);
+    navigate("memory");
+  }
+  async function updateNote(index, replacement) {
+    await task(async () => {
+      if (!session) throw Error("Sign in to edit your conversation notes.");
+      if (legacyNotes === null) {
+        const {id,note} = memory[index];
+        const result = await api("android-access", {
+          action:"memory",operation:replacement === null ? "delete" : "edit",
+          character:character.id,payload:{id,previous:note,note:replacement}
+        });
+        if (result.invalid || result.duplicate) throw Error("Use a unique note of up to 320 characters.");
+        await openNotes();
+        notify(result.conflict ? "This note changed. Review it and try again." :
+          result.deleted ? "Note deleted." : result.saved ? "Note updated." : "Please try again.");
+        return;
+      }
+      const notes = legacyNotes.split("\n");
+      if (replacement === null) notes.splice(index, 1);
+      else {
+        const paragraph = replacement.replace(/\s+/g, " ").trim();
+        if (!paragraph || paragraph.length > 160)
+          throw Error("Enter one paragraph of up to 160 characters.");
+        notes[index] = paragraph;
+      }
+      const { data, error } = await cloud
+        .from("companion_memory")
+        .update({ notes: notes.join("\n") })
+        .eq("user_id", session.user.id)
+        .eq("notes", legacyNotes)
+        .select("notes")
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) {
+        await openNotes();
+        notify("Your notes changed on another device. Review them and try again.");
+        return;
+      }
+      setLegacyNotes(data.notes);
+      setMemory(data.notes.split("\n").map(note => ({note,scope:"shared"})));
+      setEditingNote(null);
+      notify(replacement === null ? "Note deleted." : "Note updated.");
+    });
+  }
+  const Header = ({ title, back }) => (
+    <header className="page-header">
+      <button
+        className="icon"
+        aria-label="Go back"
+        onClick={back || goBack}
+      >
+        <ArrowLeft />
+      </button>
+      {title === "Anime Buddy" ? <Brand /> : <span>{title}</span>}
+    </header>
+  );
+  const legal = (
+    <div className="legal">
+      <button onClick={() => external("terms.html")}>Terms</button>
+      <button onClick={() => external("privacy.html")}>Privacy</button>
+      {screen !== "help" && <button onClick={() => navigate("help")}>Help</button>}
+    </div>
+  );
+
+  useEffect(() => {
+    if (!boot || !session || !restorableScreens.includes(screen)) return;
+    try {
+      localStorage.setItem("buddy-page:" + session.user.id, JSON.stringify({
+        screen, tab: shopTab, character: character.id,
+      }));
+    } catch {}
+  }, [boot, session, screen, shopTab, character.id]);
+
+  useEffect(() => {
+    if (notice || (boot && (screen !== "world" || roomReady))) {
+      window.dispatchEvent(new CustomEvent("buddy-ready", {
+        detail: { immediate: Boolean(notice) },
+      }));
+    }
+  }, [boot, notice, screen, roomReady]);
+  if (!boot) return notice ? (
+    <main className="boot"><p>{notice}</p><button className="primary" onClick={() => location.reload()}>Try again</button></main>
+  ) : null;
+  return (
+    <main className={"app " + (busy ? "busy" : "")}>
+      {((screen === "onboarding" || (["onboarding-plans","help"].includes(screen) && keepIntro)) && (session || demoOnboarding)) && (
+        <div hidden={screen!=="onboarding"}>
+          <Onboarding key={demoOnboarding?"preview":session.user.id} userId={session?.user.id}
+            demo={demoOnboarding} onPlans={showOnboardingPlans} onExit={closeOnboarding}
+            backSignal={onboardingBack}/>
+        </div>
+      )}
+      {screen === "onboarding-plans" && (
+        <section className="page commerce-page onboard-paywall">
+          {keepIntro ? <Header title="Choose a plan" back={backFromOnboardingPlans}/> :
+            <header className="page-header"><span>Choose a plan</span></header>}
+          <div className="page-body">
+            <div className="paywall-hero" aria-hidden="true">
+              <img src="/assets/paywall/seraphina-peek.webp" alt="" fetchPriority="high"/>
+            </div>
+            {[[plusSku,"Plus",2,"$12.99"],[proSku,"Pro",5,"$24.99"]].map(([sku,name,hours,fallback])=>
+              <button type="button" key={sku} className="commerce-card commerce-plan"
+                aria-pressed={selectedPlan===sku} onClick={()=>setSelectedPlan(sku)}>
+                <span><strong>{name}</strong><small>{hours} voice hours per month</small></span>
+                <b>{offers[sku]?.price || fallback}/mo</b>
+              </button>
+            )}
+            <p className="plan-detail">Voice time is shared across your characters. Purchased hours carry over.</p>
+            <button className="primary" disabled={busy || demoOnboarding} onClick={()=>buy(selectedPlan)}>Continue to checkout</button>
+            <button className="text-button" disabled={busy || demoOnboarding} onClick={restore}>Restore purchases</button>
+            {demoOnboarding && <div className="preview-notice">Preview only · Checkout and restore are off.
+              <button className="text-button" onClick={closeOnboarding}>Exit onboarding preview</button></div>}
+            {!keepIntro && !demoOnboarding && <button className="text-button" onClick={closeOnboarding}>Sign out</button>}
+            {legal}
+          </div>
+        </section>
+      )}
+      {screen === "auth" && (
+        <section className="auth page onboard-auth">
+          <img className="onboard-brand" src="/buddy.png" alt="" />
+          <div className="auth-art" />
+          <div className="page-body">
+            <h1>
+              {authMode === "signup"
+                ? "Make yourself at home"
+                : authMode === "reset"
+                  ? "Reset your password"
+                  : authMode === "update"
+                    ? "Choose a new password"
+                    : "Anime Buddy"}
+            </h1>
+            <form onSubmit={authenticate} key={authMode}>
+              {authMode !== "update" && (
+                <label>
+                  Email
+                  <input
+                    type="email"
+                    name="email"
+                    autoComplete="email"
+                    required
+                    placeholder="Enter your email"
+                  />
+                </label>
+              )}
+              {authMode !== "reset" && (
+                <label>
+                  Password
+                  <div className="password-field">
+                    <input
+                      type={showPassword ? "text" : "password"}
+                      name="password"
+                      minLength={6}
+                      maxLength={128}
+                      autoComplete={
+                        authMode === "signin"
+                          ? "current-password"
+                          : "new-password"
+                      }
+                      required
+                      placeholder="At least 6 characters"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                    >
+                      {showPassword ? "Hide" : "Show"}
+                    </button>
+                  </div>
+                </label>
+              )}
+              {authMode === "signin" && (
+                <button
+                  className="forgot"
+                  type="button"
+                  onClick={() => setAuthMode("reset")}
+                >
+                  Forgot password?
+                </button>
+              )}
+              <button disabled={busy} className="primary">
+                {busy
+                  ? "Please wait…"
+                  : authMode === "signup"
+                    ? "Create account"
+                    : authMode === "reset"
+                      ? "Send reset link"
+                      : authMode === "update"
+                        ? "Save password"
+                        : "Sign in"}
+              </button>
+            </form>
+            {["signup", "signin"].includes(authMode) && (
+              <>
+                <button
+                  className="google-button"
+                  disabled={busy}
+                  onClick={() => task(googleSignIn)}
+                >
+                  Continue with Google
+                </button>
+
+              </>
+            )}
+            <button
+              className="text-button"
+              onClick={() =>
+                setAuthMode(authMode === "signin" ? "signup" : "signin")
+              }
+            >
+              {authMode === "signin"
+                ? "New here? Create account"
+                : "Already registered? Sign in"}
+            </button>
+            {debug && <button className="text-button" onClick={()=>{
+              setDemoOnboarding(true);
+              setKeepIntro(false);
+              navigate("onboarding");
+            }}>Preview onboarding · test build</button>}
+            {debug && <button className="text-button" onClick={()=>{setPreview(true);navigate("characters");}}>Developer preview · test build</button>}
+            {authMode === "signin" && <p className="small centered">Sign in with your original account to restore purchases.</p>}
+          </div>
+        </section>
+      )}
+      {["membership", "plans", "shop", "balance", "upgrade"].includes(screen) && (
+        <section className="page commerce-page">
+          <Header title={{membership:"Plans", plans:"Plans", shop:"Shop", balance:"Voice Balance", upgrade:"Upgrade to Pro"}[screen]}
+            />
+          <div className="page-body">
+            <Commerce screen={screen === "membership" ? "plans" : screen} tab={shopTab}
+              onTab={tab => screen === "shop" ? setShopTab(tab) : openShop(tab)}
+              characters={characters} access={access} offers={offers} busy={busy}
+              onNavigate={navigate} onBuy={buy} onRestore={restore} onError={notify} />
+          </div>
+        </section>
+      )}
+      {screen === "characters" && (
+        <section className="page characters">
+          <div className="top-line">
+            <Brand />
+            <button className="shop-link" onClick={() => openShop()}><Storefront size={19}/>Shop</button>
+            <button
+              className="icon"
+              aria-label="Account"
+              onClick={() => navigate("account")}
+            >
+              <UserCircle />
+            </button>
+          </div>
+          <div className="page-body">
+            <h1>Who are we visiting?</h1>
+            <p>Choose a world to enter.</p>
+            <div className="character-list">
+              {characters.map((c) => (
+                <button
+                  key={c.id}
+                  aria-pressed={settings.character === c.id}
+                  className={
+                    "character-card " +
+                    (settings.character === c.id ? "selected" : "")
+                  }
+                  style={{ backgroundImage: `url(/worlds/${c.id}.png)` }}
+                  onClick={() => preview || ownsCharacter(access, c.id) ? changeSettings({ character: c.id }) : openShop()}
+                >
+                  <span>
+                    <strong>{c.name}</strong>
+                    <small>{preview || ownsCharacter(access, c.id) ? c.description : "Unlock in Shop"}</small>
+                  </span>
+                  {settings.character === c.id && <Check className="chosen-mark" weight="bold"/>}
+                  <img src={c.sprite} alt="" />
+                </button>
+              ))}
+            </div>
+            <button
+              className="primary"
+              onClick={() => {
+                if (preview || ownsCharacter(access, character.id)) {
+                  changeSettings({ lastOpenedCharacter: character.id });
+                  if (isAndroid && access.active && settings.floating) {
+                    Native.setOverlay({ enabled: true, character: character.id, size: settings.size,
+                      expiresAt: access.expiresAt }).catch(error => notify(error.message));
+                  }
+                  navigate("world");
+                }
+                else openShop();
+              }}
+            >
+              Enter {character.name}'s world
+            </button>
+            {preview && (
+              <p className="small centered">
+                Developer preview · live voice requires a verified membership.
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+      {screen === "world" && (
+        <World
+          roomBack={roomBack}
+          onRoomReady={setRoomReady}
+          character={character}
+          settings={{
+            ...settings,
+            onBehavior: (behavior) => changeSettings({ behavior }),
+          }}
+          onBack={() => navigate("characters")}
+          onSettings={openSettings}
+          onVoiceStatus={setVoiceConnected}
+          access={access}
+          voiceAllowed={Boolean(session && access.remainingSeconds > 0 && ownsCharacter(access, character.id))}
+          onBalance={applyVoiceBalance}
+          onBuyHours={buy}
+          onOpenHours={() => openShop("hours")}
+          offers={offers}
+          checkoutBusy={busy}
+          floatingVoiceRequest={floatingVoiceRequest}
+          onFloatingVoiceRequestHandled={() => setFloatingVoiceRequest(false)}
+          onError={notify}
+        />
+      )}
+      {screen === "settings" && (
+        <section className="page">
+          <Header title="Settings" />
+          <div className="page-body settings">
+            <h2>Experience</h2>
+            <Row
+              label="Default character"
+              value={character.name}
+              onClick={() => navigate("characters")}
+              icon={UserCircle}
+            />
+            <Row label="Default behavior">
+              <div className="behavior-switch small-switch">
+                {["calm", "playful"].map((mode) => (
+                  <button
+                    key={mode}
+                    aria-pressed={settings.behavior === mode}
+                    className={settings.behavior === mode ? "selected" : ""}
+                    onClick={() => changeSettings({ behavior: mode })}
+                  >
+                    {mode === "calm" ? "Calm" : "Playful"}
+                  </button>
+                ))}
+              </div>
+            </Row>
+            <h2>Privacy & access</h2>
+            <Toggle
+              label="Conversation memory"
+              value={settings.memory}
+              onChange={() => changeSettings({ memory: !settings.memory })}
+            />
+            <Row
+              label="Saved memories"
+              onClick={() => task(openNotes)}
+            />
+            <Row label="Reminders & notifications" value={settings.reminders?.enabled?"On":"Off"} onClick={()=>navigate("reminders")} />
+            <Row
+              label="Floating character"
+              value={settings.floating ? "On" : "Off"}
+              onClick={() => navigate("floating")}
+            />
+            <Row
+              label="Account & membership"
+              onClick={() => navigate("account")}
+            />
+            <Row label="Help & FAQ" onClick={() => navigate("help")} />
+            <p className="small">
+              Permissions are requested when you enable a feature.
+            </p>
+          </div>
+        </section>
+      )}
+      {screen === "floating" && (
+        <section className="page">
+          <Header title="Floating character" />
+          <div className="page-body">
+            <div className="floating-preview" style={{backgroundImage:`url(/worlds/${character.id}.png)`, "--preview-size":`${settings.size}px`}}>
+              <img
+                src={character.sprite}
+                alt="Preview of the floating character"
+              />
+              <span>Need a hand?</span>
+            </div>
+            <p className="centered">
+              A little company while you use other apps.
+            </p>
+            <Toggle
+              label="Show over other apps"
+              value={settings.floating}
+              onChange={toggleFloating}
+            />
+            <p className="small">Off by default. Enable when you want it.</p>
+            <h2>Size</h2>
+            <div className="behavior-switch">
+              {[
+                [110, "Small"],
+                [140, "Medium"],
+                [180, "Large"],
+              ].map(([size, label]) => (
+                <button
+                  key={size}
+                  aria-pressed={settings.size === size}
+                  className={settings.size === size ? "selected" : ""}
+                  onClick={() => {
+                    changeSettings({ size });
+                    if (settings.floating)
+                      task(() =>
+                        Native.setOverlay({
+                          enabled: true,
+                          character: settings.character,
+                          size,
+                          expiresAt: access.expiresAt,
+                        }),
+                      );
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button
+              className="primary"
+              onClick={toggleFloating}
+              disabled={busy}
+            >
+              {settings.floating
+                ? "Hide floating character"
+                : "Enable floating mode"}
+            </button>
+            <p className="small centered">
+              Android will ask for display-over-apps access.
+              <br />
+              You can hide her anytime.
+            </p>
+          </div>
+        </section>
+      )}
+      {screen === "account" && (
+        <section className="page">
+          <Header title="Your account" />
+          <div className="page-body">
+            <div className="account-summary">
+              <UserCircle size={48} />
+              <div>
+                <strong>Your account</strong>
+                <p>{session?.user.email || "Developer preview"}</p>
+              </div>
+            </div>
+            <Row icon={Crown} label="Plans" value={access.plan === "pro" ? "Pro" : access.active ? "Plus" : "No active plan"} onClick={() => navigate("plans")} />
+            <Row icon={Wallet} label="Voice Balance" value={Math.ceil((access.remainingSeconds || 0) / 60) + " min"} onClick={() => navigate("balance")} />
+            <Row icon={Storefront} label="Shop" onClick={() => openShop()} />
+            {access.active && <button className="text-button" onClick={() => task(() =>
+              Browser.open({url: "https://play.google.com/store/account/subscriptions?sku=" +
+                (access.plan === "pro" ? proSku : plusSku) + "&package=" + androidPackageName}))}>Manage subscription</button>}
+            <button className="text-button" disabled={busy} onClick={restore}>
+              Restore purchases
+            </button>
+            <Row icon={GearSix} label="Settings" onClick={openSettings} />
+            <Row label="Help & FAQ" onClick={() => navigate("help")} />
+            {debug && <Row label="Preview onboarding" onClick={()=>{
+              setDemoOnboarding(true);
+              setKeepIntro(false);
+              navigate("onboarding");
+            }}/>}
+            <Row
+              label="Privacy policy"
+              onClick={() => external("privacy.html")}
+            />
+            <Row label="Terms" onClick={() => external("terms.html")} />
+            <button
+              className="account-action"
+              onClick={() =>
+                task(async () => {
+                  if (isAndroid) await Native.setOverlay({ enabled: false });
+                  await cloud.auth.signOut();
+                  setPreview(false);
+                  navigate("auth");
+                })
+              }
+            >
+              <SignOut />
+              Sign out
+            </button>
+            {session && (
+              <button
+                className="account-action danger"
+                onClick={() => {
+                  if (
+                    confirm(
+                      "Delete your account and saved data? This is permanent. Cancel your Google Play subscription separately to stop billing.",
+                    )
+                  )
+                    task(async () => {
+                      await api("android-access", { action: "deleteAccount" });
+                      await cloud.auth.signOut();
+                      navigate("auth");
+                    });
+                }}
+              >
+                <Trash />
+                Delete account
+              </button>
+            )}
+          </div>
+        </section>
+      )}
+      {screen === "reminders" && <section className="page"><Header title="Reminders & notifications"/><Reminders settings={settings} changeSettings={changeSettings} character={character} user={session?.user.id} notify={notify}/></section>}
+      {screen === "memory" && (
+        <section className="page">
+          <Header title="Saved memories" />
+          <div className="page-body">
+            <p>
+              {settings.memory
+                ? "Your characters can remember details from voice calls. Shared notes are available to everyone in your cast."
+                : "Conversation memory is off. You can still edit or delete saved notes."}
+            </p>
+            {!memory.some(item => item.note.trim()) && <p>No notes saved yet.</p>}
+            {memory.map(({note, scope, follow_up, id}, index) => note.trim() && (
+              <article className="memory-note" key={id || index}>
+                <small>{scope === "shared" ? "All characters" : characterById(scope).name}{follow_up ? " · Follow-up" : ""}</small>
+                {editingNote?.index === index ? (
+                  <>
+                    <textarea
+                      aria-label="Edit saved note"
+                      value={editingNote.text}
+                      onChange={(event) => setEditingNote({ index, text: event.target.value })}
+                      maxLength={legacyNotes===null?320:160}
+                      rows={3}
+                    />
+                    <button className="text-button" disabled={busy} onClick={() => updateNote(index, editingNote.text)}>Save note</button>
+                    <button className="text-button" disabled={busy} onClick={() => setEditingNote(null)}>Cancel</button>
+                  </>
+                ) : (
+                  <>
+                    <p>{note}</p>
+                    <div className="memory-note-actions">
+                      <button className="text-button" disabled={busy} onClick={() => setEditingNote({ index, text: note })}>Edit</button>
+                      <button className="text-button" disabled={busy} onClick={() => {
+                        if (confirm("Delete this note?")) updateNote(index, null);
+                      }}>Delete</button>
+                    </div>
+                  </>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+      {screen === "help" && (
+        <section className="page">
+          <Header title="Help & FAQ" />
+          <div className="page-body">
+            <h2>Getting started</h2>
+            <p>
+              Choose a character, then enter her world. Playful chooses
+              activities automatically. Calm keeps her peaceful.
+            </p>
+            <h2>Live voice</h2>
+            <p>
+              Tap Talk and allow microphone access. You can ask her to walk,
+              dance, garden, jump, wave, or show an expression. Connected time,
+              including silence, uses monthly minutes first, then purchased minutes.
+            </p>
+            <h2>Floating mode</h2>
+            <p>
+              Enable it in Settings to bring your buddy over other apps. Drag to
+              move her, tap the mic for voice, or use the notification to hide her.
+            </p>
+            <h2>Purchases</h2>
+            <p>
+              Membership is billed through Google Play. Use Restore purchases
+              after reinstalling. Cancellation stops the next renewal, and your
+              paid access lasts until the current period ends.
+            </p>
+            <button
+              className="outline"
+              onClick={() => external("support.html")}
+            >
+              Contact support
+            </button>
+            {legal}
+          </div>
+        </section>
+      )}
+      {notice && (
+        <div className="notice" role="alert">
+          <span>{notice}</span>
+          <button
+            className="icon"
+            onClick={() => setNotice("")}
+            aria-label="Dismiss message"
+          >
+            <X />
+          </button>
+        </div>
+      )}
+    </main>
+  );
+}
+createRoot(document.getElementById("root")).render(<Application />);

@@ -18,8 +18,37 @@
       );
 
   const WALK_FRAMES = ["walk_left", "walk_pass_left", "walk_contact_right", "walk_pass_right"];
+  const JUMP_TAKEOFF = .21;
+  const JUMP_LANDING = .77;
+  const CHEST_DRAW_THRESHOLD = .25;
+  // Local garment patches in the registered 460 × 600 sprite coordinates.
+  // Outfit-specific spring response; armor settles faster than fitted fabric.
+  const CHEST_RIGS = {
+    seraphina: {
+      hz: 2.9, damping: .43, gain: 1.1, limit: 9,
+      patches: { idle: [181, 274, 73, 48], wave: [181, 274, 73, 48], wave_alt: [181, 274, 73, 48],
+        walk: [151, 273, 62, 47], celebrate: [170, 271, 76, 49] }
+    },
+    gothic_red: {
+      hz: 3.2, damping: .47, gain: 1.08, limit: 8,
+      patches: { idle: [180, 280, 66, 57], wave: [180, 280, 66, 57],
+        walk: [183, 275, 42, 50], celebrate: [178, 280, 68, 57] }
+    },
+    demon_queen: {
+      hz: 3.7, damping: .55, gain: .95, limit: 6.5,
+      patches: { idle: [207, 312, 55, 56], wave: [207, 312, 55, 56],
+        walk: [178, 314, 51, 49], celebrate: [203, 281, 74, 63],
+        staffStamp_0: [204, 293, 53, 51], staffStamp_1: [205, 349, 57, 50],
+        staffStamp_2: [207, 298, 55, 55] }
+    }
+  };
   // Mouth bounds in the original 460 × 600 drawings. The open-mouth plates are
   // painted in each character's wave pose and share her original lip colors.
+  const VOICE_CHEEKS = {
+    seraphina: {x:[180, 280], y:185, color:"235,70,110"},
+    gothic_red: {x:[182, 266], y:205, color:"225,45,75"},
+    demon_queen: {x:[177, 267], y:248, color:"224,73,105"}
+  };
   const SPEECH_ART = {
     seraphina: { idle: [222, 209], open: [222, 208], width: 46, height: 30 },
     gothic_red: { idle: [220, 228], open: [220, 224], victory: [219, 218], width: 50, height: 35 },
@@ -277,10 +306,15 @@
       this.canvas = canvas;
       this.ctx = canvas.getContext("2d", { alpha: true });
       this.displayHeight = options.height || 175;
-      this.aspect = 460 / 600;
+      this.aspect = options.aspect || 460 / 600;
       this.microMotion = options.microMotion !== false;
       this.depth25D = options.depth25D !== false;
+      this.stableMotion = options.stableMotion === true;
+      this.shuffleDances = options.shuffleDances === true;
+      this.stationaryIdle = options.stationaryIdle === true;
       this.modelKey = options.modelKey || "seraphina";
+      this.reactionPlayer = options.reactionPlayer || null;
+      this.touchPlayer = options.touchPlayer || null;
 
       this.sprites = new Map();
       this.loadingPromises = new Map();
@@ -320,8 +354,8 @@
 
       // Walk & 60fps continuous motion state (-1 = left, 1 = right)
       this.walkTarget = 0;
-      this.torsoImpact = null;
-      this.staffImpactActive = false;
+      this.resetChestMotion();
+      this.setPhysicsOptions(options.physicsEnabled !== false, options.physicsStrength ?? .9, options.chestBounce ?? 1);
       this.reducedMotion = root.matchMedia?.("(prefers-reduced-motion: reduce)");
       this.walkAmount = 0;
       this.walkDir = -1;
@@ -367,6 +401,11 @@
       const backingChanged = this.canvas.width !== nextW || this.canvas.height !== nextH;
       if (this.canvas.width !== nextW) this.canvas.width = nextW;
       if (this.canvas.height !== nextH) this.canvas.height = nextH;
+      if(backingChanged){
+        this.dancePlayer?.invalidatePresentation?.();
+        this.poseGroup=null;
+        this.poseFade=null;
+      }
 
       if (backingChanged || !this.microMotion || this.paused) {
         this.renderFrame(performance.now());
@@ -456,6 +495,9 @@
     }
 
     async prepareDance() {
+      // Preparing a new performance must not be mistaken for the cleanup of
+      // the previous one by an animation tick while the new atlas loads.
+      this.danceWasPlaying=false;
       if (this.modelKey === "demon_queen") {
         const frames = await Promise.all(Array.from({ length: 5 }, (_, i) => this.loadSpriteDirect(`dance_${i}`)));
         if (frames.some(frame => !frame)) throw Error("Dance sprites unavailable");
@@ -463,7 +505,13 @@
       }
       if(!root.WAIFU_DANCE)throw Error('Reload the extension to load dance playback');
       this.dancePlayer??=new root.WAIFU_DANCE.SpriteDance();
-      return this.dancePlayer.prepare(this.modelKey);
+      return this.dancePlayer.prepare(this.modelKey, this.shuffleDances);
+    }
+
+    cancelDance(){
+      if(this.behavior?.id==='dance')this.behavior=null;
+      this.danceWasPlaying=false;this.dancePresentedGeneration=null;
+      this.dancePlayer?.release();
     }
 
     async setModelKey(modelKey) {
@@ -481,8 +529,7 @@
       this.speechMouthOpen = 0;
       this.speechPlates?.clear();
       this.mouthOpenWeight = 0;
-      this.torsoImpact = null;
-      this.staffImpactActive = false;
+      this.resetChestMotion();
       this.demonWingSource = null;
       this.demonWingFrames?.clear();
       await this.preloadAll();
@@ -515,13 +562,19 @@
 
     setExpression(name, weight = 1.0) {
       const next = name || "neutral";
-      if (next !== "neutral") this.visibleExpression = next;
+      const now = performance.now();
+      this.updateExpression(now);
+      const target=next==="neutral"?0:clamp(Number(weight)||0,0,1);
+      const previous=this.visibleExpression||"neutral";
+      if (next===this.apiExpression && target===this.apiExpressionWeight) return;
+      if(next!=="neutral"&&previous!==next)this.expressionStartedAt=now;
       this.expressionTransition = {
-        start: performance.now(),
-        from: this.visibleExpressionWeight || 0
+        start:now, from:this.visibleExpressionWeight||0,
+        previous, next, target,
+        release:previous!==next&&next!=="neutral"&&(this.visibleExpressionWeight||0)>.02?85:0
       };
       this.apiExpression = next;
-      this.apiExpressionWeight = clamp(Number(weight) || 0, 0, 1);
+      this.apiExpressionWeight = target;
       if (["blush", "shy", "embarrassed"].includes(this.apiExpression)) {
         this.blushWeight = this.apiExpressionWeight * (this.apiExpression === "blush" ? 1.0 : this.apiExpression === "embarrassed" ? 0.95 : 0.65);
       } else {
@@ -530,17 +583,55 @@
       if (!this.microMotion || this.paused) this.renderFrame(performance.now());
     }
 
+    updateExpression(now) {
+      const tr=this.expressionTransition;
+      if(!tr)return;
+      const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+      const age=Math.max(0,now-tr.start);
+      if(age<tr.release){
+        this.visibleExpression=tr.previous;
+        this.visibleExpressionWeight=tr.from*(1-smooth(age/tr.release));
+      }else{
+        this.visibleExpression=tr.next==="neutral"?tr.previous:tr.next;
+        const t=smooth((age-tr.release)/(tr.next==="neutral"?215:175));
+        const from=tr.release?0:tr.from;
+        this.visibleExpressionWeight=from+(tr.target-from)*t;
+        if(t>=1){this.visibleExpression=tr.next;this.expressionTransition=null;}
+      }
+    }
+
     setMouthOpen(weight = 0) {
       this.mouthOpenWeight = clamp(Number(weight) || 0, 0, 1);
       if (!this.microMotion || this.paused) this.renderFrame(performance.now());
     }
 
+    showVoiceListening() {
+      if (this.conversationMode && !this.paused) {
+        const now = performance.now();
+        this.voiceListenUntil = now + 1250;
+        if (!this.behavior && !this.touchPlayer?.active && this.walkAmount < .12 && !(now < this.voiceAction?.until)) {
+          this.reactionPlayer?.listen(now);
+        }
+      }
+    }
+
     setConversationMode(enabled) {
+      if (enabled && this.conversationMode) return;
       this.conversationMode = enabled;
-      if (!enabled) {
+      if (enabled) {
+        this.start();
+      } else {
+        if (this.reactionPlayer?.active?.listening) this.reactionPlayer.cancel();
+        this.voiceListenUntil = 0;
+        this.voiceListenWeight = 0;
         this.speechMouthOpen = 0;
         this.setMouthOpen(0);
+        if (!this.microMotion) this.stopLoop();
       }
+    }
+
+    get motionLoopEnabled() {
+      return this.microMotion || this.conversationMode;
     }
 
     setBlush(weight = 0) {
@@ -550,6 +641,18 @@
 
     playVoiceAction(actionId, options = {}) {
       const dur = (Number(options.duration) || 3.0) * 1000;
+      if(actionId==="jump"&&this.modelKey!=="demon_queen"&&this.touchPlayer?.bitmap){
+        // Use the existing authored bend, take-off, tucked legs and landing
+        // instead of levitating the normal standing drawing.
+        this.voiceAction=null;
+        this.touchPlayer.play("double_tap",{duration:Math.min(2.1,dur/1000),intensity:options.intensity});
+        this.setPose("idle",false);this.start();return true;
+      }
+      if(actionId==="staff_slam"&&this.modelKey==="demon_queen"){
+        const start=performance.now();
+        this.voiceAction=null;this.behavior={id:"staffStamp",start,until:start+dur,manual:true};
+        this.setPose("idle",false);this.start();return true;
+      }
       this.voiceAction = {
         name: actionId,
         start: performance.now(),
@@ -558,13 +661,17 @@
         provenance: options.provenance || 'contextual',
         intensity: options.intensity ?? 1
       };
-      if (actionId === 'wave' && this.modelKey !== 'demon_queen') this.setPose('wave', false);
+      if (actionId === 'jump') this.setPose('idle', false);
+      else if (actionId === 'wave' && this.modelKey !== 'demon_queen') this.setPose('wave', false);
       else if (['fold_arms', 'turn_away', 'look_back', 'point', 'present'].includes(actionId)) this.setPose('think', false);
-      else if (['victory', 'celebrate'].includes(actionId)) this.setPose('celebrate', false);
+      else if (['victory', 'celebrate', 'heart_pose'].includes(actionId)) this.setPose('celebrate', false);
+      else this.setPose('idle', false);
+      this.start();
       return true;
     }
 
-    cancelVoiceAction() {
+    cancelVoiceAction({keepReaction=false}={}) {
+      if(!keepReaction)this.reactionPlayer?.cancel();
       this.voiceAction = null;
       this.setExpression("neutral", 0);
       this.setBlush(0);
@@ -578,7 +685,7 @@
         this.lastCanvasTransform = "";
         this.canvas.style.transform = "";
       }
-      if (this.microMotion && !this.paused && !this.destroyed) {
+      if (this.motionLoopEnabled && !this.paused && !this.destroyed) {
         this.lastFrameTime = performance.now();
         this.start();
       } else {
@@ -599,7 +706,7 @@
     }
 
     canWalk() {
-      return this.microMotion && !this.paused && WALK_FRAMES.every(key => this.sprites.has(key));
+      return this.motionLoopEnabled && !this.paused && WALK_FRAMES.every(key => this.sprites.has(key));
     }
 
     setWalking(active, dirX = 0, speedPx = this.displayHeight * 0.42) {
@@ -621,7 +728,7 @@
       this.dragging = active;
       if (active) {
         this.dragDepth = 0;
-        this.torsoImpact = null;
+        this.resetChestMotion();
       }
       this.deferBlink();
     }
@@ -637,8 +744,9 @@
       if (next === this.paused) return;
       this.paused = next;
       if (this.paused) {
+        this.resetChestMotion();
         this.stopLoop();
-      } else if (this.microMotion && !this.destroyed) {
+      } else if (this.motionLoopEnabled && !this.destroyed) {
         this.lastFrameTime = performance.now();
         this.start();
       }
@@ -649,6 +757,39 @@
       this.targetLookY = clamp(ny, -1, 1);
       this.targetEyeX = clamp(eyeNx, -1, 1);
       this.targetEyeY = clamp(eyeNy, -1, 1);
+    }
+
+    getTouchZone(clientX, clientY) {
+      const rect = this.canvas.getBoundingClientRect();
+      const px = (clientX - rect.left) * this.canvas.width / rect.width;
+      const py = (clientY - rect.top) * this.canvas.height / rect.height;
+      if (px < 0 || py < 0 || px >= this.canvas.width || py >= this.canvas.height) return null;
+      // One tiny alpha read on press, never a canvas readback during animation.
+      try {
+        const data = this.ctx.getImageData(Math.max(0, Math.min(this.canvas.width-3, Math.floor(px)-1)),
+          Math.max(0, Math.min(this.canvas.height-3, Math.floor(py)-1)), 3, 3).data;
+        if (![3,7,11,15,19,23,27,31,35].some(i => data[i] > 40)) return null;
+      } catch { return null; }
+      const g = this.touchGeometry;
+      if (!g) return "body";
+      const dx = px-g.x, dy = py-g.y, cos=Math.cos(g.roll), sin=Math.sin(g.roll);
+      const localX=(dx*cos+dy*sin)/g.sx,localY=(-dx*sin+dy*cos)/g.sy;
+      const normalizedX=(localX/g.w+.5),normalizedY=(localY/g.h+1);
+      // All art banks share the same 600-unit vertical registration. The wider
+      // Queen atlas has transparent side padding, removed in this conversion.
+      const x = 230 + (normalizedX-.5)*(g.w/g.h)*600, y=normalizedY*600;
+      const zones = {
+        seraphina: {head:[100,20,350,242],hands:[[145,344,185,418],[270,343,319,419]]},
+        gothic_red: {head:[78,24,382,269],hands:[[115,379,160,454],[279,379,325,459]]},
+        demon_queen: {head:[78,20,322,285],hands:[[128,388,175,449],[311,299,355,360]]},
+      }[this.modelKey] || {head:[80,20,380,260],hands:[]};
+      const inside=([x0,y0,x1,y1])=>x>=x0&&x<=x1&&y>=y0&&y<=y1;
+      // On expressive poses the hands may be raised: honor the authored
+      // per-frame hand regions when present, otherwise use the standing hit zones.
+      if (g.meta?.hands?.some(([mx,my,mw,mh])=>normalizedX*g.sw>=mx&&normalizedX*g.sw<=mx+mw&&normalizedY*g.sh>=my&&normalizedY*g.sh<=my+mh)) return "hand";
+      if (inside(zones.head)) return "head";
+      if (zones.hands.some(inside)) return "hand";
+      return "body";
     }
 
     getEyeRig(poseKey, bmp) {
@@ -668,22 +809,104 @@
 
     triggerBounce() {
       this.bounceStart = performance.now();
+      this.chestTap = true;
+    }
+
+    setPhysicsOptions(enabled, strength, chest) {
+      this.chestGain = enabled === false ? 0 : clamp(Number(strength) || 0, 0, 1) * clamp(Number(chest) || 0, 0, 1);
+      if (!this.chestGain) this.resetChestMotion();
+    }
+
+    resetChestMotion() {
+      this.chestOffset = 0;
+      this.chestVelocity = 0;
+      this.chestTap = false;
+      this.chestStep = this.chestHop = -1;
+      this.chestCue = null;
+      this.chestJumpPhase = 0;
+      this.chestListening = false;
+      this.staffImpactActive = false;
+    }
+
+    updateChestMotion(rig, dt, now, walking, voiceCue, staffImpact) {
+      if (!this.chestGain || !rig || !this.motionLoopEnabled || this.paused || this.dragging || this.reducedMotion?.matches) {
+        this.resetChestMotion();
+        return 0;
+      }
+
+      let impulse = this.chestTap ? 160 : 0;
+      this.chestTap = false;
+      const step = walking && this.walkTarget ? Math.floor(this.walkPhase / Math.PI) : -1;
+      if (step >= 0 && this.chestStep >= 0 && step !== this.chestStep) {
+        const pace = clamp(this.walkSpeed / (this.displayHeight * .46), .5, 1.25);
+        impulse += 220 * pace * this.walkAmount;
+      }
+      this.chestStep = step;
+
+      const celebrating = this.microMotion && !this.conversationMode && !walking && this.currentPose === "celebrate";
+      const hop = celebrating ? Math.floor((now - this.startTime) * .0042 / (2 * Math.PI)) : -1;
+      if (hop >= 0 && this.chestHop >= 0 && hop !== this.chestHop) impulse += 220;
+      this.chestHop = hop;
+
+      if (staffImpact && !this.staffImpactActive) impulse += 320;
+      this.staffImpactActive = staffImpact;
+
+      if (voiceCue !== this.chestCue) {
+        this.chestJumpPhase = 0;
+        const gestureImpulse = {
+          nod: 135, head_shake: 110, tilt: 110, lean_in: 120,
+          chuckle: 200, wave: 170, victory: 240, regal_lift: 105,
+          bow: 150, stretch: 160, wing_flare: 165
+        };
+        impulse += (gestureImpulse[voiceCue?.name] || 0) * (voiceCue?.intensity ?? 1);
+      }
+      this.chestCue = voiceCue;
+      const listening = this.voiceListenWeight > .2 && !voiceCue;
+      if (listening && !this.chestListening) impulse += 80;
+      this.chestListening = listening;
+      if (voiceCue?.name === "jump") {
+        const phase = (now - voiceCue.start) / voiceCue.duration;
+        if (phase >= JUMP_TAKEOFF && this.chestJumpPhase < JUMP_TAKEOFF && phase < JUMP_LANDING) {
+          impulse += 65 * voiceCue.intensity;
+        }
+        if (phase >= JUMP_LANDING && this.chestJumpPhase < JUMP_LANDING) impulse += 320 * voiceCue.intensity;
+        this.chestJumpPhase = phase;
+      }
+
+      if (!this.chestOffset && !this.chestVelocity && !impulse) return 0;
+      const spring = 2 * Math.PI * rig.hz;
+      const damping = 2 * rig.damping * spring;
+      this.chestVelocity = (this.chestVelocity || 0) + impulse * this.chestGain * rig.gain;
+      this.chestOffset ||= 0;
+      const substeps = Math.ceil(dt * 120);
+      const elapsed = dt / substeps;
+      for (let i = 0; i < substeps; i++) {
+        this.chestVelocity -= (spring * spring * this.chestOffset + damping * this.chestVelocity) * elapsed;
+        this.chestOffset = clamp(this.chestOffset + this.chestVelocity * elapsed, -rig.limit, rig.limit);
+      }
+      if (Math.abs(this.chestOffset) < .015 && Math.abs(this.chestVelocity) < .25) {
+        this.chestOffset = this.chestVelocity = 0;
+      }
+      return this.chestOffset;
     }
 
     start() {
       if (this.destroyed || this.rafId !== null) return;
-      if (!this.microMotion || this.paused) {
+      if (!this.motionLoopEnabled || this.paused) {
         this.renderFrame(performance.now());
         return;
       }
       const tick = (now) => {
-        if (this.destroyed || !this.microMotion || this.paused) {
+        if (this.destroyed || !this.motionLoopEnabled || this.paused) {
           this.rafId = null;
           return;
         }
         const demonBlink = this.modelKey === "demon_queen" && now < this.blinkUntil;
-        const fineMotion = this.conversationMode && (this.voiceAction || this.speechMouthOpen > .02);
-        if (now - this.lastFrameTime >= 1000 / (this.behavior?.id === "dance" || this.walkAmount>.01 || demonBlink || fineMotion ? 60 : 30) - 0.5) this.renderFrame(now);
+        const fineMotion = this.conversationMode && (this.voiceAction || this.speechMouthOpen > .02 ||
+          now < this.voiceListenUntil || this.voiceListenWeight > .01 || this.expressionTransition || this.visibleExpressionWeight>.02);
+        const movingChest = Math.abs(this.chestOffset) >= CHEST_DRAW_THRESHOLD;
+        const frameRate = this.behavior?.id === "dance" || this.walkAmount > .01 || demonBlink || fineMotion || movingChest || this.reactionPlayer?.active || this.touchPlayer?.active ? 60 : 30;
+        if (now - this.lastFrameTime >= 1000 / frameRate - .5) this.renderFrame(now);
         this.rafId = requestAnimationFrame(tick);
       };
       this.rafId = requestAnimationFrame(tick);
@@ -698,6 +921,8 @@
 
     destroy() {
       this.dancePlayer?.release();
+      this.reactionPlayer?.destroy();
+      this.touchPlayer?.destroy();
       this.destroyed = true;
       this.stopLoop();
       for (const bmp of this.sprites.values()) {
@@ -712,12 +937,14 @@
       this.speechPlates?.clear();
       this.demonWingSource = null;
       this.demonWingFrames?.clear();
+      this.chestLayer = this.chestMask = null;
     }
 
     updateBlinkState(now) {
       if (!this.microMotion || this.dragging || this.walkAmount > 0.12 || this.currentPose !== "idle") {
         return false;
       }
+      if(this.visibleExpression==="wink"&&this.visibleExpressionWeight>.02){this.blinkUntil=0;return false;}
       if (now >= this.nextBlinkAt) {
         this.blinkUntil = now + 135;
         if (this.doubleBlinkQueued) {
@@ -734,11 +961,12 @@
     }
 
     resolveActiveFrame(now) {
-      if (this.walkAmount > 0.12 && this.canWalk()) {
+      const responding = !this.dragging && !this.walkTarget && (this.touchPlayer?.active || this.reactionPlayer?.active);
+      if (this.walkAmount > 0.12 && this.canWalk() && !responding && (this.behavior?.id!=='dance'||this.dragging)) {
         const key = WALK_FRAMES[Math.floor(this.walkPhase / (Math.PI * 0.5))];
         return { key, offsetX: 0, offsetY: 0, flipX: this.walkDir > 0, isSipping: false };
       }
-      if (this.modelKey === "demon_queen" && this.microMotion && now < this.behavior?.until) {
+      if (this.modelKey === "demon_queen" && this.motionLoopEnabled && now < this.behavior?.until) {
         const { id, start } = this.behavior;
         if (id === "wingFlare") {
           return { key: "idle", offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
@@ -751,13 +979,20 @@
           return { key, offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
         }
         if (this.behavior.id === "dance") {
-          const beat = [0, 2, 1, 4, 0, 3, 1, 4, 0];
+          const beat = [4, 0, 2, 1, 4, 0, 3, 1, 4];
           const elapsed = Math.max(0, now - start);
-          const key = elapsed < 250 || elapsed >= 7450 ? "idle" :
-            `dance_${beat[Math.floor((elapsed - 250) / 400) % beat.length]}`;
+          // Keep the same five original dance drawings, but never insert a
+          // one-frame idle/staff flash between dance beats or at the end.
+          const key=elapsed>=7400?'dance_4':`dance_${beat[Math.floor(elapsed/420)%beat.length]}`;
           return { key, offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
         }
       }
+      const touch = !this.behavior && !this.dragging && this.touchPlayer?.resolve(now, {reduced: this.reducedMotion?.matches});
+      if (touch) return touch;
+      const reaction = !this.behavior && !this.dragging && this.reactionPlayer?.resolve(now, {
+        speaking: this.speechMouthOpen > .07, reduced: this.reducedMotion?.matches,
+      });
+      if (reaction) return reaction;
       // 2) Tea break: cozy sip every 5 seconds (3.6s..5.0s of every 5s cycle)
       if (this.currentPose === "tea" && this.microMotion && this.sprites.has("tea_sip")) {
         const teaElapsed = Math.max(0, now - this.poseEnteredAt);
@@ -769,7 +1004,7 @@
       }
 
       // 3) Crisp 2-frame same-arm animated waving (inward <-> outward)
-      if (this.currentPose === "wave" && this.microMotion) {
+      if (this.currentPose === "wave" && this.motionLoopEnabled) {
         // Crimson's alternate drawing changes her head/torso, not just the hand.
         // Keep one registered drawing and articulate its raised arm at render time.
         if (this.modelKey === "gothic_red" || this.modelKey === "crimson") {
@@ -795,30 +1030,95 @@
       return { key: this.currentPose, offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
     }
 
+    registrationStage() {
+      const { width, height } = this.canvas;
+      // Every cel is registered in 600 vertical units. The Queen has room for
+      // her wings, but her body uses the same scale as her narrower idle art.
+      const sourceWidth = this.modelKey === "demon_queen" && this.aspect >= 1.1 ? 660 : 460;
+      const drawHeight = Math.min(height * .93, width * .89 * 600 / sourceWidth);
+      return { height: drawHeight, scale: drawHeight / 600, x: width / 2, y: height * .97 };
+    }
+
+    beginPoseChange(group, now) {
+      if (!this.stableMotion || this.poseGroup === group) return;
+      const previous = this.poseGroup;
+      this.poseGroup = group;
+      this.poseFade = null;
+      if (!previous || this.dragging || this.paused || this.reducedMotion?.matches) return;
+      // The Seraphina video already includes its own matched idle endpoints.
+      if (this.modelKey === "seraphina" && (group === "video" ||
+          (previous === "video" && this.videoReachedIdle))) return;
+      const {width, height} = this.canvas;
+      const snapshot = this.poseSnapshot ??= createOffscreenCanvas(width, height);
+      if (!snapshot) return;
+      if (snapshot.width !== width) snapshot.width = width;
+      if (snapshot.height !== height) snapshot.height = height;
+      const layer = snapshot.getContext("2d");
+      layer.globalCompositeOperation = "copy";
+      layer.drawImage(this.canvas, 0, 0);
+      this.poseFade = {start: now, duration: group === "walk" || previous === "walk" ? 80 : 120};
+    }
+
     renderFrame(now) {
+      if (this.poseFade) this.dancePlayer?.invalidatePresentation?.();
+      this.renderPose(now);
+      if (!this.poseFade) return;
+      const t = Math.max(0, (now - this.poseFade.start) / this.poseFade.duration);
+      if (t >= 1 || this.dragging) {
+        this.poseFade = null;
+        return;
+      }
+      // Blend a single frozen outgoing pose with the current complete frame.
+      // Premultiplied weights add to one, keeping shared opaque areas solid.
+      const previous = 1 - t*t*(3-2*t);
+      const ctx = this.ctx;
+      ctx.save();
+      ctx.globalAlpha = previous;
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.fillStyle = "#000";
+      ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.drawImage(this.poseSnapshot, 0, 0);
+      ctx.restore();
+    }
+
+    renderPose(now) {
       const ctx = this.ctx;
       const w = this.canvas.width;
       const h = this.canvas.height;
+      this.touchGeometry = null;
 
       const dt = clamp((now - this.lastFrameTime) * 0.001, 0.001, 0.05);
       this.lastFrameTime = now;
       const mouthSpeed = this.mouthOpenWeight > (this.speechMouthOpen || 0) ? 18 : 12;
       this.speechMouthOpen = (this.speechMouthOpen || 0) +
         (this.mouthOpenWeight - (this.speechMouthOpen || 0)) * (1 - Math.exp(-mouthSpeed * dt));
+      this.updateExpression(now);
 
       // Frame-rate-independent exponential smoothing for liquid 60fps+ feel
       const lerpFactor = 1 - Math.exp(-11 * dt);
       this.lookX += (this.targetLookX - this.lookX) * lerpFactor;
       this.lookY += (this.targetLookY - this.lookY) * lerpFactor;
       const eyeLerp = 1 - Math.exp(-18 * dt);
-      this.eyeX += (this.targetEyeX - this.eyeX) * eyeLerp;
-      this.eyeY += (this.targetEyeY - this.eyeY) * eyeLerp;
+      const expressionWeight=this.visibleExpressionWeight||0;
+      const eyeRoll=this.visibleExpression==="eye_roll"?expressionWeight:0;
+      // A real upward/sideways gaze using the existing iris rig, not extra
+      // painted strokes across the eyes. It blends back to pointer tracking.
+      const rollAge=Math.max(0,now-(this.expressionStartedAt??now));
+      const gazeX=this.targetEyeX*(1-eyeRoll)+Math.sin(Math.min(1,rollAge/650)*Math.PI)*.8*eyeRoll;
+      const gazeY=this.targetEyeY*(1-eyeRoll)-.8*eyeRoll;
+      this.eyeX += (gazeX - this.eyeX) * eyeLerp;
+      this.eyeY += (gazeY - this.eyeY) * eyeLerp;
       this.hoverBoost += (this.hoverTarget - this.hoverBoost) * lerpFactor;
+      const activeVoiceAction = now < this.voiceAction?.until ? this.voiceAction : null;
+      const listening = this.conversationMode && now < this.voiceListenUntil &&
+        this.speechMouthOpen < .06 && !activeVoiceAction;
+      this.voiceListenWeight = (this.voiceListenWeight || 0) * (1 - lerpFactor) + Number(listening) * lerpFactor;
 
       const walkLerp = 1 - Math.exp(-15 * dt);
       this.walkAmount += (this.walkTarget - this.walkAmount) * walkLerp;
       // Hold the last stride as momentum settles, then return to the standing sprite once.
-      if (this.microMotion && this.walkTarget) {
+      if (this.motionLoopEnabled && this.walkTarget) {
         this.walkSpeed += (this.targetWalkSpeed - this.walkSpeed) * (1 - Math.exp(-10 * dt));
         const cyclesPerSecond = clamp(this.walkSpeed / (this.displayHeight * .46), .48, 1.6);
         this.walkPhase = (this.walkPhase + dt * Math.PI * 2 * cyclesPerSecond) % (Math.PI * 2);
@@ -831,38 +1131,65 @@
       this.smoothDragLag += (this.dragVelX - this.smoothDragLag) * dragLerp;
       this.dragVelX *= Math.exp(-10 * dt);
 
-      const walking = this.walkAmount > .12 && this.canWalk();
-      if(!walking && this.behavior?.id==='dance' && this.dancePlayer?.meta && now<this.behavior.until && this.microMotion){
+      const dancing = this.behavior?.id==='dance' && now<this.behavior.until && this.motionLoopEnabled && !this.dragging;
+      if(dancing){this.walkTarget=0;this.walkAmount=0;}
+      const walking = !dancing && this.walkAmount > .12 && this.canWalk();
+      if(dancing && this.dancePlayer?.meta){
+        this.resetChestMotion();
+        this.canvas.style.transform='';this.lastCanvasTransform='';
         this.danceWasPlaying=true;
+        this.dancePresentedGeneration=this.dancePlayer.generation;
         const duration=this.dancePlayer.meta.duration,blend=root.WAIFU_DANCE.weight((now-this.behavior.start)/1000,duration);
         const idle=this.sprites.get('idle');
+        if(this.stableMotion){
+          this.beginPoseChange("video", now);
+          const stage=this.registrationStage(),meta=this.dancePlayer.meta;
+          const drawWidth=stage.height*meta.width/meta.height;
+          const drawn=this.dancePlayer.draw(ctx,this.behavior,now,stage.x-drawWidth/2,stage.y-stage.height,drawWidth,stage.height,undefined,true,idle);
+          this.videoReachedIdle = this.dancePlayer.celIndex === meta.frameCount - 1;
+          // When decoding is late the independent cel is still available,
+          // including after resize. Standing art is only an initial fallback.
+          if(!drawn&&!this.dancePlayer.cel&&idle){
+            const idleWidth=stage.height*460/600;
+            ctx.save();ctx.globalCompositeOperation='copy';ctx.drawImage(idle,stage.x-idleWidth/2,stage.y-stage.height,idleWidth,stage.height);ctx.restore();
+          }
+          this.touchGeometry={x:stage.x,y:stage.y,w:drawWidth,h:stage.height,roll:0,sx:1,sy:1,sw:meta.width,sh:meta.height};
+          return;
+        }
         // Do not clear the last complete frame until the next atlas page is ready.
         this.dancePlayer.draw(ctx,this.behavior,now,w*.055,h*.04,w*.89,h*.93,()=>{
           ctx.clearRect(0,0,w,h);
           if(idle && blend<1){ctx.save();ctx.globalAlpha=1-blend;ctx.drawImage(idle,w*.055,h*.04,w*.89,h*.93);ctx.restore();}
         });
         return;
-      }else if(this.danceWasPlaying && !walking){this.dancePlayer?.release();this.danceWasPlaying=false;}
+      }else if(this.danceWasPlaying){if(this.dancePlayer?.generation===this.dancePresentedGeneration)this.dancePlayer?.release();this.danceWasPlaying=false;}
 
-      if(!walking&&this.microMotion&&this.behavior?.id==='garden'&&now<this.behavior.until&&this.sprites.has('garden')){
+      if(!walking&&this.motionLoopEnabled&&this.behavior?.id==='garden'&&now<this.behavior.until&&this.sprites.has('garden')){
+        this.resetChestMotion();
         this.canvas.style.transform='';this.lastCanvasTransform='';
         this.drawGardenFrame(now);return;
       }
 
       const frame = this.resolveActiveFrame(now);
       const staffImpact = frame.key === "staffStamp_1";
-      if (staffImpact && !this.staffImpactActive) this.torsoImpact = { at: now, strength: 1 };
-      this.staffImpactActive = staffImpact;
-      const activeImg = this.sprites.get(frame.key) || this.sprites.get("idle");
+      const activeImg = frame.image || this.sprites.get(frame.key) || this.sprites.get("idle");
       if (!activeImg) return;
-      ctx.clearRect(0, 0, w, h);
+      if (this.stableMotion) {
+        const group = frame.reaction ? frame.key.replace(/_[^_]+$/, "") :
+          frame.key.startsWith("walk_") ? "walk" :
+          frame.key === "idle_blink" ? "idle" : frame.key;
+        this.beginPoseChange(group, now);
+      }
+      const opaqueQueenDance=this.stableMotion&&dancing&&this.modelKey==='demon_queen'&&frame.key.startsWith('dance_');
+      const opaqueReaction=this.stableMotion&&frame.reaction;
+      if(!opaqueQueenDance&&!opaqueReaction)ctx.clearRect(0, 0, w, h);
 
       // Rigid articulated character transform anchored at her feet (zero rubber mesh distortion!)
       const padX = w * 0.055;
       const padTop = h * 0.04;
       const padBottom = h * 0.03;
-      const sourceAspect = (activeImg.width || 460) / (activeImg.height || 600);
-      const drawH = Math.min(h - padTop - padBottom, (w - padX * 2) / sourceAspect);
+      const sourceAspect = frame.reaction ? frame.w / frame.h : (activeImg.width || 460) / (activeImg.height || 600);
+      const drawH = this.stableMotion ? this.registrationStage().height : Math.min(h - padTop - padBottom, (w - padX * 2) / sourceAspect);
       const drawW = drawH * sourceAspect;
 
       const pivotX = w * 0.5;
@@ -897,6 +1224,9 @@
           // Listening and speaking share a stable silhouette. Use a tiny weight shift
           // with the feet anchored instead of the idle, wave, or celebrate bounce.
           targetBodyRot = Math.sin(t * 1.25) * .003;
+          if(this.visibleExpression==="proud")targetBodyRot+=.018*expressionWeight;
+          else if(this.visibleExpression==="smile"||this.visibleExpression==="smirk")targetBodyRot-=.012*expressionWeight;
+          else if(this.visibleExpression==="eye_roll")targetBodyRot+=.012*expressionWeight;
         } else {
           switch (this.currentPose) {
             case "wave": {
@@ -984,36 +1314,64 @@
         this.canvas.style.transform = "";
       }
 
-      if(this.microMotion && this.walkAmount<0.1){
-        const motion=root.WAIFU_SHARED.behaviorMotion?.(this.behavior,now);
+      if (this.motionLoopEnabled && this.walkAmount < .1 && !(this.stableMotion && frame.reaction)) {
+        const motion = this.microMotion && !this.conversationMode
+          ? root.WAIFU_SHARED.behaviorMotion?.(this.behavior,now) : null;
         if(motion){translateX+=motion.x*drawW;translateY+=motion.y*drawH;rotRad+=motion.roll+motion.bend*.15;scaleX*=1-Math.abs(motion.turn)*.12;}
         if (this.modelKey === "demon_queen" && this.behavior?.id === "staffStamp" && frame.key === "staffStamp_1") {
           const impact = clamp((now - this.behavior.start - 460) / 190, 0, 1);
           rotRad += Math.sin(impact * Math.PI) * .025;
         }
-        if(this.voiceAction && now < this.voiceAction.until){
-          const t=(now-this.voiceAction.start)/1000, dur=Math.max(0.1,this.voiceAction.duration/1000);
-          const act=this.voiceAction.name;
-          const gestureWeight=Math.sin(Math.PI*clamp(t/dur,0,1)) * this.voiceAction.intensity;
+        const attention = this.voiceListenWeight;
+        if (attention > .01) {
+          const lean = this.modelKey === "gothic_red" ? -.075 : this.modelKey === "demon_queen" ? .043 : -.057;
+          rotRad += lean * attention;
+          translateX -= lean * .28 * drawW * attention;
+          translateY += drawH * .01 * attention;
+        }
+        if (activeVoiceAction) {
+          const t = (now - activeVoiceAction.start) / 1000;
+          const dur = Math.max(.1, activeVoiceAction.duration / 1000);
+          const act = activeVoiceAction.name;
+          const gestureWeight = Math.sin(Math.PI * clamp(t / dur, 0, 1)) * activeVoiceAction.intensity;
           const accent=this.modelKey==='gothic_red'?1.35:this.modelKey==='demon_queen'?.7:1;
           if(act==='tilt'){
-            rotRad+=.032*gestureWeight*accent;
+            rotRad+=.061*gestureWeight*accent;
           }else if(act==='lean_in'){
-            rotRad-=.026*gestureWeight;
+            rotRad-=.045*gestureWeight;
           }else if(act==='chuckle'){
             const pulse=Math.sin(t*9)*gestureWeight*accent;
-            rotRad+=pulse*.004;
+            rotRad+=pulse*.013;
+            translateY-=Math.abs(pulse)*drawH*.012;
           }else if(act==='regal_lift'){
             rotRad-=gestureWeight*.018;
           }else if(act==='nod'){
             const nod=Math.sin(Math.PI*clamp(t/dur,0,1))**2;
-            rotRad+=nod*.017*accent;
+            rotRad+=nod*.042*accent;
+            scaleY-=nod*.022;
           }else if(act==='head_shake'){
-            translateX+=Math.sin(t/dur*Math.PI*4)*gestureWeight*drawW*.006*accent;
+            const sway = Math.sin(t/dur*Math.PI*4)*gestureWeight*accent;
+            translateX+=sway*drawW*.013;
+            rotRad+=sway*.033;
           }else if(act==='turn_away'){
-            scaleX*=0.86;
-            translateX+=(this.modelKey==='gothic_red'?-9:9);
-            rotRad+=0.04;
+            scaleX*=1-.14*gestureWeight;
+            translateX+=(this.modelKey==='gothic_red'?-9:9)*gestureWeight;
+            rotRad+=.04*gestureWeight;
+          }else if(act==='ignore'){
+            scaleX*=1-.12*gestureWeight;
+            rotRad+=.085*gestureWeight;
+            translateX+=drawW*.035*gestureWeight;
+          }else if(act==='look_back'){
+            scaleX*=1-.08*gestureWeight;
+            rotRad-=.055*gestureWeight;
+          }else if(act==='fold_arms'){
+            rotRad+=.028*gestureWeight;
+          }else if(act==='point'||act==='present'){
+            rotRad-=(act==='point'?.065:.04)*gestureWeight;
+            translateX+=drawW*.02*gestureWeight;
+          }else if(act==='victory'||act==='heart_pose'){
+            rotRad+=Math.sin(t*4)*.035*gestureWeight*accent;
+            translateY-=drawH*.018*gestureWeight;
           }else if(act==='bow'){
             const u=Math.sin(Math.min(1,t/dur)*Math.PI);
             rotRad+=u*.070;
@@ -1025,19 +1383,36 @@
             rotRad+=.025*gestureWeight;
           }else if(act==='jump'){
             const phase=clamp(t/dur,0,1);
-            if(phase<.18)translateY+=Math.sin(phase/.18*Math.PI)*drawH*.008;
-            else if(phase<.7)translateY-=Math.sin((phase-.18)/.52*Math.PI)*drawH*.065;
-            else translateY+=Math.sin((phase-.7)/.3*Math.PI)*drawH*.006;
+            if (phase < JUMP_TAKEOFF || phase >= JUMP_LANDING) {
+              const compression = phase < JUMP_TAKEOFF ? Math.sin(phase / JUMP_TAKEOFF * Math.PI) :
+                Math.sin((phase - JUMP_LANDING) / (1 - JUMP_LANDING) * Math.PI) * .7;
+              scaleY *= 1 - compression * .07;
+              scaleX *= 1 + compression * .025;
+            } else {
+              const air = (phase - JUMP_TAKEOFF) / (JUMP_LANDING - JUMP_TAKEOFF);
+              const lift = Math.min(drawH * .125, Math.max(0, pivotY - drawH - h * .006));
+              translateY -= 4 * air * (1 - air) * lift;
+              rotRad += Math.sin(air * Math.PI * 2) * .021 * accent;
+            }
           }
         }
       }
 
       const regX = (frame.offsetX / 460) * drawW;
       const regY = (frame.offsetY / 600) * drawH;
+      if (this.stationaryIdle && !activeVoiceAction && frame.key.startsWith('idle')) {
+        translateX = 0;
+        translateY = 0;
+      }
+      if (frame.reaction) {
+        if(this.stableMotion){rotRad=frame.roll;translateX=0;translateY=0;}
+        else rotRad += frame.roll;
+        translateY -= Math.min(drawH * frame.lift, Math.max(0, pivotY-drawH+drawH*.025));
+      }
 
-      // Walk poses are immutable source drawings: no pixel morphing, perspective
-      // bending, squash/stretch or translucent cross-fades during locomotion.
-      if (this.walkAmount > .12) { scaleX = 1; scaleY = 1; }
+      // Keep the walking silhouette and feet on the original opaque drawing.
+      // Torso follow-through is composited only inside the fitted garment patch.
+      if (this.stableMotion || this.walkAmount > .12) { scaleX = 1; scaleY = 1; }
       // Always draw at 100% full opacity so colors never wash out
       ctx.save();
       ctx.globalAlpha = 1;
@@ -1046,26 +1421,38 @@
       ctx.translate(pivotX + translateX + regX, pivotY + translateY + regY);
       ctx.rotate(rotRad);
       ctx.scale(frame.flipX ? -scaleX : scaleX, scaleY);
+      this.touchGeometry={x:pivotX+translateX+regX,y:pivotY+translateY+regY,w:drawW,h:drawH,roll:rotRad,
+        sx:frame.flipX?-scaleX:scaleX,sy:scaleY,sw:frame.w||activeImg.width,sh:frame.h||activeImg.height,meta:frame.frame};
+      if (frame.reaction) {
+        frame.atomic=opaqueReaction;
+        (frame.player || this.reactionPlayer).draw(ctx, frame, drawW, drawH, this.speechMouthOpen);
+        ctx.restore();
+        return;
+      }
       const wingFlare = this.voiceAction?.name === "wing_flare" && now < this.voiceAction.until
         ? this.voiceAction : this.behavior?.id === "wingFlare" ? this.behavior : null;
-      if (frame.key === "wave" && this.microMotion && (this.modelKey === "gothic_red" || this.modelKey === "crimson")) {
+      if (frame.key === "wave" && this.motionLoopEnabled && (this.modelKey === "gothic_red" || this.modelKey === "crimson")) {
         this.drawCrimsonWave(ctx, activeImg, drawW, drawH, now);
+      } else if (this.motionLoopEnabled && !this.reducedMotion?.matches && this.modelKey === "demon_queen" &&
+          frame.key === "idle" && wingFlare && now < wingFlare.until) {
+        this.drawDemonWingFlare(ctx, activeImg, drawW, drawH, now, wingFlare);
       } else {
-        const age = (now - (this.torsoImpact?.at ?? -Infinity)) / 1000;
-        const torsoPose = frame.key === "idle" || frame.key === "idle_blink" || staffImpact;
-        if (this.microMotion && !this.reducedMotion?.matches && this.modelKey === "demon_queen" &&
-            frame.key === "idle" && wingFlare && now < wingFlare.until) {
-          this.drawDemonWingFlare(ctx, activeImg, drawW, drawH, now, wingFlare);
-        } else if (this.microMotion && !this.reducedMotion?.matches && torsoPose && age >= 0 && age < .38) {
-          this.drawTorsoFollowThrough(ctx, activeImg, drawW, drawH, age, this.torsoImpact.strength);
-        } else {
-          ctx.drawImage(activeImg, -drawW * 0.5, -drawH, drawW, drawH);
-        }
+        if(opaqueQueenDance)ctx.globalCompositeOperation='copy';
+        ctx.drawImage(activeImg, -drawW * .5, -drawH, drawW, drawH);
+        if(opaqueQueenDance)ctx.globalCompositeOperation='source-over';
+      }
+      const chestRig = CHEST_RIGS[this.modelKey === "crimson" ? "gothic_red" : this.modelKey];
+      const chestOffset = this.updateChestMotion(chestRig, dt, now, walking, activeVoiceAction, staffImpact);
+      const patchKey = walking ? "walk" :
+        frame.key === "idle_blink" || !this.sprites.has(frame.key) ? "idle" : frame.key;
+      const chestPatch = chestRig?.patches[patchKey];
+      if (chestPatch && Math.abs(chestOffset) >= CHEST_DRAW_THRESHOLD) {
+        this.drawChestFollowThrough(ctx, activeImg, drawW, drawH, chestPatch, chestOffset);
       }
       if (frame.blink > 0) this.drawDemonBlink(ctx, drawW, drawH, frame.blink);
 
       // Expressive 60fps eyeball gaze tracking inside exact pixel-clipped eye sockets
-      if (frame.key === "idle" && !frame.blink && this.microMotion && (Math.abs(this.eyeX) > 0.02 || Math.abs(this.eyeY) > 0.02)) {
+      if (frame.key === "idle" && !frame.blink && (this.microMotion || this.conversationMode) && (Math.abs(this.eyeX) > 0.02 || Math.abs(this.eyeY) > 0.02)) {
         const rig = this.getEyeRig(frame.key, activeImg);
         if (rig) {
           if (!this.eyeScratchCanvas) {
@@ -1096,29 +1483,22 @@
         }
       }
 
-      if (this.expressionTransition) {
-        const t = clamp((now - this.expressionTransition.start) / 155, 0, 1);
-        const target = this.apiExpression === "neutral" ? 0 : this.apiExpressionWeight;
-        this.visibleExpressionWeight = this.expressionTransition.from +
-          (target - this.expressionTransition.from) * t * t * (3 - 2 * t);
-      }
       if (frame.key === "idle" && !frame.blink) this.drawVoiceExpression(ctx, drawW, drawH);
 
       // 2D Cheek Blush Overlay in face coordinate space
       const faceBlush = ["blush", "shy", "embarrassed"].includes(this.visibleExpression)
         ? this.visibleExpressionWeight * (this.visibleExpression === "shy" ? .65 : 1)
         : this.blushWeight;
-      if (faceBlush > 0.02 && frame.key === "idle" && this.modelKey !== "demon_queen") {
-        const crimson = this.modelKey === "gothic_red" || this.modelKey === "crimson";
-        const alpha = clamp(faceBlush * 0.65, 0, 0.7);
-        const cheekY = -drawH + ((crimson ? 205 : 159) / 600) * drawH;
-        const leftCheekX = -drawW * 0.5 + ((crimson ? 185 : 180) / 460) * drawW;
-        const rightCheekX = -drawW * 0.5 + ((crimson ? 275 : 280) / 460) * drawW;
-        const rW = (18 / 460) * drawW;
-        const rH = (12 / 600) * drawH;
-        const color = crimson ? "rgba(225, 45, 75," : "rgba(235, 70, 110,";
+      const cheek = VOICE_CHEEKS[this.modelKey === "crimson" ? "gothic_red" : this.modelKey];
+      if (faceBlush > 0.02 && (frame.key === "idle" || frame.key === "idle_blink") && cheek) {
+        const alpha = clamp(faceBlush * 0.74, 0, 0.74);
+        const cheekY = -drawH + cheek.y / 600 * drawH;
+        const rW = 21 / 460 * drawW;
+        const rH = 13 / 600 * drawH;
+        const color = "rgba(" + cheek.color + ",";
 
-        for (const cx of [leftCheekX, rightCheekX]) {
+        for (const x of cheek.x) {
+          const cx = -drawW * .5 + x / 460 * drawW;
           ctx.save();
           const grad = ctx.createRadialGradient(cx, cheekY, 0, cx, cheekY, rW);
           grad.addColorStop(0, color + alpha + ")");
@@ -1142,10 +1522,43 @@
     drawVoiceExpression(ctx, width, height) {
       const weight = this.visibleExpressionWeight || 0;
       const cue = this.visibleExpression;
-      if (weight < .02 || !["mad", "pout", "surprised", "smirk", "proud", "laugh", "smile", "shy"].includes(cue)) return;
+      if (weight < .02 || cue === "neutral" || cue === "blush") return;
 
       const eyes = RED_EYE_ROIS[this.modelKey] || EYE_ROIS;
       const queen = this.modelKey === "demon_queen";
+      if(cue==="wink"){
+        if(queen)this.drawDemonBlink(ctx,width,height,weight,[1]);
+        else {
+          const eye=eyes[0],closed=this.sprites.get("idle_blink");
+          if(closed){
+            ctx.save();ctx.translate(-width/2,-height);ctx.scale(width/460,height/600);
+            // Reveal only the registered closed eyelid from top to bottom.
+            // Crossfading an open iris and a closed eye creates a double eye.
+            const h=Math.max(1,Math.round(eye.h*weight));
+            ctx.drawImage(closed,eye.x0,eye.y0,eye.w,h,eye.x0,eye.y0,eye.w,h);
+            ctx.restore();
+          }
+        }
+        return;
+      }
+      if(cue==="eye_roll")return;
+      if (this.reactionPlayer) {
+        // Full emotional expressions come from the matching authored sprite
+        // bank. Do not duplicate eyebrows or draw a second eye on that art.
+        // Smile/smirk are small facial changes, not a full-body laugh.
+        if(!queen&&["smile","smirk","proud"].includes(cue)&&this.speechMouthOpen<.06){
+          const art=SPEECH_ART[this.modelKey],idle=this.sprites.get("idle");
+          if(art&&idle){
+            const level=Math.round(weight*5);
+            const key=`expression:${cue}:${level}`;
+            const plates=this.speechPlates??=new Map();
+            let plate=plates.get(key);
+            if(!plate){plate=this.createSpeechPlate(art,idle,art.idle,level/5*(cue==="smile"?.38:.23));if(plate)plates.set(key,plate);}
+            if(plate)ctx.drawImage(plate,(art.idle[0]-art.width/2-230)*width/460,(art.idle[1]-Math.floor(art.height/2)-600)*height/600,art.width*width/460,art.height*height/600);
+          }
+        }
+        return;
+      }
       const eyeReaction = ["mad", "pout", "surprised", "smirk", "proud"].includes(cue);
       ctx.save();
       ctx.translate(-width / 2, -height);
@@ -1154,17 +1567,18 @@
       ctx.strokeStyle = queen ? "#542839" : this.modelKey === "gothic_red" ? "#662c42" : "#77608e";
       ctx.lineWidth = 2.5;
       ctx.lineCap = "round";
-      if (eyeReaction) {
+      if (eyeReaction || ["thinking", "confused", "eye_roll", "embarrassed", "wink"].includes(cue)) {
         eyes.forEach((eye, i) => {
           const x = eye.x0 + eye.w / 2;
           const y = eye.y0 + (cue === "surprised" ? -1 : 4);
-          const slant = cue === "mad" ? (i === 0 ? 6 : -6) : cue === "pout" ? (i === 0 ? -3 : 3) : 0;
+          const slant = cue === "mad" ? (i === 0 ? 6 : -6) : cue === "pout" ? (i === 0 ? -3 : 3) :
+            ["thinking", "confused"].includes(cue) ? (i === 0 ? -5 : 2) : 0;
           ctx.beginPath();
           ctx.moveTo(x - 9, y - slant);
           ctx.quadraticCurveTo(x, y - (cue === "surprised" ? 7 : 3), x + 9, y + slant);
           ctx.stroke();
         });
-      } else if (!queen) {
+      } else {
         eyes.forEach(eye => {
           const x = eye.x0 + eye.w / 2;
           const y = eye.y0 + eye.h * .79;
@@ -1263,6 +1677,20 @@
 
     drawDemonWingFlare(ctx, sprite, width, height, now, motion) {
       const progress = clamp((now - motion.start) / (motion.until - motion.start), 0, 1);
+      if(this.stableMotion){
+        // Only the two outer wing pieces turn around fixed hinges. The hair,
+        // face, armor, hands and staff remain on the exact original drawing.
+        const angle=.045*Math.sin(Math.PI*progress)**2;
+        ctx.save();ctx.translate(-width*.5,-height);ctx.scale(width/460,height/600);
+        for(const side of [-1,1]){
+          const hinge=side<0?76:384;
+          ctx.save();ctx.translate(hinge,263);ctx.rotate(-side*angle);ctx.translate(-hinge,-263);
+          ctx.beginPath();ctx.rect(side<0?0:376,234,84,225);ctx.clip();
+          ctx.drawImage(sprite,0,0,460,600);ctx.restore();
+        }
+        ctx.beginPath();ctx.rect(0,0,460,600);ctx.rect(0,234,76,225);ctx.rect(384,234,76,225);ctx.clip('evenodd');
+        ctx.drawImage(sprite,0,0,460,600);ctx.restore();return;
+      }
       const openness = Math.round(12 * Math.sin(Math.PI * progress) ** 2);
       if (this.demonWingSource !== sprite) {
         this.demonWingSource = sprite;
@@ -1290,38 +1718,62 @@
       ctx.drawImage(frame || sprite, -width * .5, -height, width, height);
     }
 
-    drawTorsoFollowThrough(ctx, sprite, width, height, age, strength) {
-      const armored = this.modelKey === "demon_queen";
-      const top = armored ? .48 : this.modelKey === "gothic_red" ? .46 : .41;
-      const bottom = armored ? .64 : top + .16;
-      const decay = Math.exp(-(armored ? 15 : 10) * age);
-      const settle = 1 - clamp((age - .26) / .12, 0, 1);
-      const displacement = height * (armored ? .0035 : .007) * strength *
-        Math.sin(age * (armored ? 39 : 31)) * decay * settle;
-      const left = -width * .5;
-      const drawBand = (from, to, startOffset = 0, endOffset = 0) => {
-        ctx.drawImage(sprite, 0, from * sprite.height, sprite.width, (to - from) * sprite.height,
-          left, (from - 1) * height + startOffset, width, (to - from) * height + endOffset - startOffset);
-      };
-      drawBand(0, top);
-      const bands = 8;
-      let offset = 0;
-      for (let index = 0; index < bands; index++) {
-        const from = index / bands;
-        const to = (index + 1) / bands;
-        const nextOffset = displacement * Math.sin(Math.PI * to) ** 2;
-        drawBand(top + (bottom - top) * from, top + (bottom - top) * to, offset, nextOffset);
-        offset = nextOffset;
+    drawChestFollowThrough(ctx, sprite, width, height, bounds, offset) {
+      const [left, top, patchWidth, patchHeight] = bounds;
+      // Reuse one small scratch surface. Integer strip edges keep the warped
+      // fabric continuous before it is composited back onto the original sprite.
+      this.chestLayer ??= createOffscreenCanvas(160, 132)?.getContext("2d");
+      const layer = this.chestLayer;
+      if (!layer) return;
+      const scale = 2;
+      const w = patchWidth * scale;
+      const h = patchHeight * scale;
+      const spriteX = sprite.width / 460;
+      const spriteY = sprite.height / 600;
+      layer.clearRect(0, 0, w, h);
+      let previousEnd = 0;
+      for (let i = 0; i < 4; i++) {
+        const from = i / 4;
+        const to = (i + 1) / 4;
+        const influence = i === 3 ? 0 : i === 1 ? 1 : .5;
+        const end = Math.round(h * to + offset * influence * scale);
+        layer.drawImage(sprite, left * spriteX, (top + patchHeight * from) * spriteY,
+          patchWidth * spriteX, patchHeight * .25 * spriteY, 0, previousEnd, w, end - previousEnd);
+        previousEnd = end;
       }
-      drawBand(bottom, 1);
+
+      if (this.chestMaskWidth !== w) {
+        this.chestMaskWidth = w;
+        this.chestMask = layer.createLinearGradient(0, 0, w, 0);
+        for (const [position, color] of [[0, "transparent"], [.23, "black"], [.77, "black"], [1, "transparent"]]) {
+          this.chestMask.addColorStop(position, color);
+        }
+      }
+      layer.globalCompositeOperation = "destination-in";
+      layer.fillStyle = this.chestMask;
+      layer.fillRect(0, 0, w, h);
+      layer.globalCompositeOperation = "source-over";
+
+      const x = -width / 2 + width * left / 460;
+      const y = -height + height * top / 600;
+      const drawWidth = width * patchWidth / 460;
+      const drawHeight = height * patchHeight / 600;
+      ctx.save();
+      // Restrict the compositing pass to the patch and preserve destination alpha.
+      ctx.beginPath();
+      ctx.rect(x, y, drawWidth, drawHeight);
+      ctx.clip();
+      ctx.globalCompositeOperation = "source-atop";
+      ctx.drawImage(layer.canvas, 0, 0, w, h, x, y, drawWidth, drawHeight);
+      ctx.restore();
     }
 
-    drawDemonBlink(ctx, width, height, closure) {
+    drawDemonBlink(ctx, width, height, closure, sides = [1, -1]) {
       ctx.save();
       ctx.translate(-width * .5, -height);
       ctx.scale(width / 460, height / 600);
       // Mirror the eyelid shape about the nose, keeping the brows and face on the idle sprite.
-      for (const side of [1, -1]) {
+      for (const side of sides) {
         ctx.save();
         ctx.translate(220, 0);
         ctx.scale(side, 1);
@@ -1363,12 +1815,17 @@
       const ctx=this.ctx,w=this.canvas.width,h=this.canvas.height,t=Math.max(0,(now-this.behavior.start)/1000);
       const state=root.WAIFU_SHARED.gardenState(t),crimson=this.modelKey==='gothic_red';
       const top=crimson?70:46,foot=crimson?1351:1391,center=crimson?570:600;
-      const scale=h*.865/(foot-top),elbow=crimson?[410,712]:[390,707];
+      const stage=this.registrationStage(),seedX=crimson?221:231,seedY=crimson?581:584,seedTop=crimson?34:25;
+      const scale=this.stableMotion?stage.scale*(seedY-seedTop)/(foot-top):h*.865/(foot-top),elbow=crimson?[410,712]:[390,707];
+      const returned=this.stableMotion&&(t<.8||state.look>=.5);
+      this.beginPoseChange(returned ? "idle" : "garden", now);
       const angle=.07-.12*state.pour-.02*state.lift;
       const rotate=(x,y,a)=>({x:elbow[0]+Math.cos(a)*(x-elbow[0])-Math.sin(a)*(y-elbow[1]),y:elbow[1]+Math.sin(a)*(x-elbow[0])+Math.cos(a)*(y-elbow[1])});
       const nozzle=rotate(crimson?89:98,crimson?970:973,angle),aim=rotate(crimson?89:98,crimson?970:973,-.07);
       const soil={x:Math.max(68,aim.x-15),y:foot-95};
-      ctx.clearRect(0,0,w,h);ctx.save();ctx.translate(w*.5-center*scale,h*.944-foot*scale);ctx.scale(scale,scale);
+      ctx.clearRect(0,0,w,h);ctx.save();
+      ctx.translate(this.stableMotion?stage.x+(seedX-230)*stage.scale-center*scale:w*.5-center*scale,
+        this.stableMotion?stage.y+(seedY-600)*stage.scale-foot*scale:h*.944-foot*scale);ctx.scale(scale,scale);
       ctx.save();ctx.globalAlpha=state.pot;
       ctx.fillStyle='#0002';ctx.beginPath();ctx.ellipse(soil.x,foot-5,58,9,0,0,Math.PI*2);ctx.fill();
       ctx.fillStyle='#b87354';ctx.strokeStyle='#744839';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(soil.x-52,soil.y+5);ctx.lineTo(soil.x+52,soil.y+5);ctx.lineTo(soil.x+40,foot-10);ctx.lineTo(soil.x-40,foot-10);ctx.closePath();ctx.fill();ctx.stroke();
@@ -1383,7 +1840,7 @@
         for(let i=0;i<3;i++){ctx.globalAlpha=state.pour*(.55+.2*Math.sin(t*13+i));ctx.beginPath();ctx.moveTo(nozzle.x+i*3-3,nozzle.y+i*3);ctx.quadraticCurveTo(nozzle.x-18,nozzle.y+(soil.y-nozzle.y)*.3,soil.x+i*4-4,soil.y);ctx.stroke();}ctx.restore();
       }
       const image=this.sprites.get('garden');
-      ctx.save();ctx.globalAlpha=1-state.look;
+      ctx.save();ctx.globalAlpha=this.stableMotion?Number(!returned):1-state.look;
       const arm=()=>{
         // Only the forearm and its already-gripped can move. Keeping these in
         // the same pixel layer makes the handle/fingers impossible to separate.
@@ -1396,7 +1853,12 @@
       ctx.save();ctx.translate(...elbow);ctx.rotate(angle);ctx.translate(-elbow[0],-elbow[1]);ctx.beginPath();arm();ctx.clip();ctx.drawImage(image,0,0);ctx.restore();
       ctx.restore();
       const idle=this.sprites.get('idle');
-      if(state.look>0&&idle){const fit=(foot-top)/558;ctx.save();ctx.globalAlpha=state.look;ctx.drawImage(idle,center-(crimson?226:249)*fit,foot-583*fit,460*fit,600*fit);ctx.restore();}
+      if(idle&&(returned||(!this.stableMotion&&state.look>0))){
+        const fit=this.stableMotion?stage.scale/scale:(foot-top)/558;
+        ctx.save();ctx.globalAlpha=this.stableMotion?1:state.look;
+        ctx.drawImage(idle,center-(this.stableMotion?seedX:crimson?226:249)*fit,
+          foot-(this.stableMotion?seedY:583)*fit,460*fit,600*fit);ctx.restore();
+      }
       ctx.restore();
       this.gardenFrame={nozzle,soil,angle,state,scale};
     }
@@ -1405,18 +1867,20 @@
       const { ctx, canvas } = this;
       const elapsed = Math.max(0, (now - this.behavior.start) / 1000);
       const state = root.WAIFU_SHARED.gardenState(elapsed);
-      const scale = Math.min(canvas.width * 0.89 / 460, canvas.height * 0.93 / 600);
+      const scale = this.stableMotion?this.registrationStage().scale:Math.min(canvas.width * 0.89 / 460, canvas.height * 0.93 / 600);
+      const returned=this.stableMotion&&(elapsed<.8||state.look>=.5);
+      this.beginPoseChange(returned ? "idle" : "garden", now);
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.save();
       ctx.translate((canvas.width - 460 * scale) / 2, canvas.height * 0.97 - 600 * scale);
       ctx.scale(scale, scale);
       ctx.save();
-      ctx.globalAlpha = 1 - state.look;
+      ctx.globalAlpha = this.stableMotion?Number(!returned):1 - state.look;
       ctx.drawImage(this.sprites.get("garden"), 0, 0);
       ctx.restore();
       const idle = this.sprites.get("idle");
-      if (idle && state.look > 0) {
-        ctx.globalAlpha = state.look;
+      if (idle && (returned||(!this.stableMotion&&state.look>0))) {
+        ctx.globalAlpha = this.stableMotion?1:state.look;
         ctx.drawImage(idle, 0, 0);
       }
       ctx.globalAlpha = state.pot;

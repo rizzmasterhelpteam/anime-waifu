@@ -1,0 +1,31 @@
+{
+  "name": "anime-buddy-android",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts/sync-shared.mjs && vite --host 127.0.0.1",
+    "build": "node scripts/sync-shared.mjs && vite build",
+    "android:sync": "npm run build && cap sync android",
+    "android:open": "cap open android",
+    "test:commerce": "node scripts/check-android-commerce.mjs",
+    "test:memory": "node scripts/check-buddy-memory.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.6.3",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/browser": "8.0.5",
+    "@capacitor/core": "8.6.3",
+    "@capacitor/preferences": "8.0.1",
+    "@phosphor-icons/react": "2.1.10",
+    "@supabase/supabase-js": "2.119.0",
+    "react": "19.2.0",
+    "react-dom": "19.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.3",
+    "@electric-sql/pglite": "0.6.3",
+    "vite": "7.3.8"
+  }
+}

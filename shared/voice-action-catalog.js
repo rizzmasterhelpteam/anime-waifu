@@ -37,10 +37,17 @@
     point: { id: "point", kind: "gesture", triggers: ["contextual", "explicit"], defaultDuration: 2.6, maxDuration: 5.0 },
     victory: { id: "victory", kind: "gesture", triggers: ["contextual", "explicit"], defaultDuration: 2.8, maxDuration: 5.0 },
     present: { id: "present", kind: "gesture", triggers: ["contextual", "explicit"], defaultDuration: 2.8, maxDuration: 5.0 },
+    impatient: { id: "impatient", kind: "gesture", triggers: ["contextual", "explicit"], defaultDuration: 2.6, maxDuration: 5.0 },
+    reassure: { id: "reassure", kind: "gesture", triggers: ["contextual", "explicit"], defaultDuration: 2.8, maxDuration: 5.0 },
+    clap: { id: "clap", kind: "gesture", triggers: ["contextual", "explicit"], defaultDuration: 2.5, maxDuration: 5.0 },
+    staff_slam: { id: "staff_slam", kind: "gesture", triggers: ["explicit"], defaultDuration: 2.3, maxDuration: 5.0 },
     heart_pose: { id: "heart_pose", kind: "gesture", triggers: ["explicit"], defaultDuration: 3.2, maxDuration: 6.0 }
   };
 
   const PHYSICAL_ACTIONS = {
+    dance: { id: "dance", kind: "physical", triggers: ["explicit"], defaultDuration: 11, maxDuration: 30 },
+    garden: { id: "garden", kind: "physical", triggers: ["explicit"], defaultDuration: 16, maxDuration: 16 },
+    walk: { id: "walk", kind: "physical", triggers: ["explicit"], defaultDuration: 8, maxDuration: 12 },
     bow: { id: "bow", kind: "gesture", triggers: ["explicit"], defaultDuration: 3.2, maxDuration: 6.0 },
     stretch: { id: "stretch", kind: "gesture", triggers: ["explicit"], defaultDuration: 3.8, maxDuration: 6.0 },
     jump: { id: "jump", kind: "physical", triggers: ["explicit"], defaultDuration: 3.2, maxDuration: 12.0, maxRepetitions: 2, requiresAuthoredEntryExit: true },
@@ -76,19 +83,19 @@
     },
     "2d": {
       demon_queen: {
-        expressions: { neutral:true, proud:true, smirk:true, surprised:true, mad:true },
-        gestures: { nod:true, head_shake:true, lean_in:true, regal_lift:true, tilt:true, wave:true, wing_flare:true },
-        physical: { bow:true, stretch:true, jump:true }
+        expressions: Object.fromEntries(Object.keys(EXPRESSIONS).map(k => [k, true])),
+        gestures: Object.fromEntries(Object.keys(GESTURES).map(k => [k, true])),
+        physical: { bow:true, stretch:true, jump:true, dance:true, garden:true, walk:true }
       },
       seraphina: {
         expressions: Object.fromEntries(Object.keys(EXPRESSIONS).map(k => [k, true])),
         gestures: Object.fromEntries(Object.keys(GESTURES).map(k => [k, true])),
-        physical: { bow: true, stretch: true, jump: true, pushup: false, twerk: false }
+        physical: { bow: true, stretch: true, jump: true, pushup: false, twerk: false, dance:true, garden:true, walk:true }
       },
       gothic_red: {
         expressions: Object.fromEntries(Object.keys(EXPRESSIONS).map(k => [k, true])),
         gestures: Object.fromEntries(Object.keys(GESTURES).map(k => [k, true])),
-        physical: { bow: true, stretch: true, jump: true, pushup: false, twerk: false }
+        physical: { bow: true, stretch: true, jump: true, pushup: false, twerk: false, dance:true, garden:true, walk:true }
       }
     }
   };
@@ -122,6 +129,8 @@
       const charKey = character === "demon_queen" ? character : (character === "gothic_red" || character === "crimson") ? "gothic_red" : "seraphina";
       if ((actionId === "wing_flare" || actionId === "regal_lift") && charKey !== "demon_queen") return false;
       const rendKey = renderer === "2d" ? "2d" : "3d";
+      const authoredOnly = { impatient: ["gothic_red", "demon_queen"], reassure: ["seraphina"], clap: ["gothic_red"], staff_slam: ["demon_queen"] };
+      if (Object.hasOwn(authoredOnly, actionId)) return rendKey === "2d" && !!root.WAIFU_REACTIONS && authoredOnly[actionId].includes(charKey);
       const pool = AVAILABILITY[rendKey]?.[charKey];
       if (!pool) return false;
       if (EXPRESSIONS[actionId]) return pool.expressions[actionId] === true;

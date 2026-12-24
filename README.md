@@ -1,4 +1,4 @@
-# Anime Waifu Companion
+# Anime Assistant
 
 A Manifest V3 Chrome extension featuring Seraphina, Crimson, and Demon Queen. Current version: **1.10.2**.
 
@@ -12,7 +12,7 @@ A Manifest V3 Chrome extension featuring Seraphina, Crimson, and Demon Queen. Cu
 
 ## Personality behavior
 
-Both render modes share a local, code-only personality brain. **Playful** (default) continuously chooses activities, starting after roughly three seconds and taking short 3–6 second pauses between completed actions. Internal baseline weights are walk 70, dance 15, garden 10 and rest 5; these weights are developer configuration, not UI controls. Dance/garden/rest have 45/60/90 second cooldowns and avoid consecutive repeats. Actual choices vary with cooldowns and movement availability. Seraphina stays graceful and teasing; Crimson is livelier and dramatic. Attention still influences brief pouts and touch reactions independently of activity selection.
+Both render modes share a local, code-only personality brain. **Playful** (default) continuously chooses activities, starting after roughly three seconds and taking short 3–6 second pauses between completed actions. Internal baseline weights are walk 70, dance 15, garden 10 and rest 5; these weights are developer configuration, not UI controls. Dance/garden/rest have 45/60/90 second cooldowns and avoid consecutive repeats. Actual choices vary with cooldowns and movement availability. Seraphina stays graceful and teasing; Crimson is an eager little sister who calls you Big Brother by default. Attention still influences brief pouts and touch reactions independently of activity selection.
 
 Walking wanders across the whole available browser viewport, including diagonal and vertical travel. Five candidate destinations favour meaningful journeys while keeping the entire character within the current window. Travel uses a single accelerated/decelerated two-axis transform; movement speed and gait follow actual path length. Changing window size clamps the path. Page stroll can still be disabled in behavior settings.
 

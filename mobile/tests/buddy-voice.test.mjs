@@ -1,0 +1,63 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {transformSync} from 'esbuild';
+import vm from 'node:vm';
+
+const source = readFileSync(new URL('../../supabase/functions/companion-voice/index.ts',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'');
+async function start(overrides={},denied=false) {
+  let serve,config,lookup;
+  class Provider {
+    authTokens={create: async opts=>{
+      config=opts.config.liveConnectConstraints.config;
+      return {name:'test'};
+    }};
+  }
+  vm.runInNewContext(transformSync(source,{loader:'ts',target:'es2022'}).code,{
+    crypto,Request,Response,Headers,TextDecoder,URL,AbortSignal,
+    GoogleGenAI:Provider,ActivityHandling:{},Behavior:{BLOCKING:'BLOCKING'},Modality:{},StartSensitivity:{},EndSensitivity:{},
+    Deno:{serve:fn=>serve=fn,env:{get:()=> 'https://test.invalid'}},
+    fetch:async (url,options)=>{
+      if(url.endsWith('/auth/v1/user'))return Response.json({id:'signed-in'});
+      if(url.endsWith('/consume_companion_voice_quota'))return Response.json({allowed:true});
+      if(url.endsWith('/buddy_memory')){
+        lookup=JSON.parse(options.body);
+        return Response.json(denied?{denied}:{openingId:'x',recap:[{id:'x',note:'Waltz practice'}]});
+      }
+      throw Error('Unexpected fetch');
+    }
+  });
+  const response=await serve(new Request('https://test.invalid',{method:'POST',headers:{Authorization:'Bearer test'},body:JSON.stringify({
+    character:'seraphina',memoryVersion:2,memoryEnabled:true,memoryNotes:true,motionVersion:4,...overrides
+  })}));
+  return {lookup,config,status:response.status};
+}
+test('greeting receives the recap and scoped tools',async()=>{
+  const {lookup,config,status}=await start();
+  assert.equal(status,200);
+  assert.equal(lookup.p_user,'signed-in');
+  assert.equal(lookup.p_action,'start');
+  assert.match(config.systemInstruction,/Waltz practice/);
+  for (const name of ['remember_user_note','search_memory','forget_memory'])
+    assert.ok(config.tools[0].functionDeclarations.some(tool=>tool.name===name && tool.behavior==='BLOCKING'));
+});
+test('memory off supplies no notes or recall tools',async()=>{
+  const {config,lookup}=await start({memoryEnabled:false});
+  assert.equal(lookup,undefined);
+  assert.doesNotMatch(config.systemInstruction,/Waltz practice/);
+  assert.ok(!config.tools[0].functionDeclarations.some(t=>/memory|remember/.test(t.name)));
+});
+test('reconnects skip new greetings and unpaid access is rejected',async()=>{
+  assert.equal((await start({resumptionHandle:'again'})).lookup.p_action,'resume');
+  assert.equal((await start({},true)).status,403);
+});
+
+test('reminders are an opt-in Android voice tool with the device time zone',async()=>{
+  const enabled=await start({remindersEnabled:true,timeZone:'Asia/Kolkata'});
+  assert.equal(enabled.status,200);
+  assert.match(enabled.config.systemInstruction,/Asia\/Kolkata/);
+  assert.match(enabled.config.systemInstruction,/without their consent/);
+  assert.ok(enabled.config.tools[0].functionDeclarations.some(t=>t.name==='schedule_reminder'&&t.behavior==='BLOCKING'));
+  const disabled=await start({remindersEnabled:false});
+  assert.ok(!disabled.config.tools[0].functionDeclarations.some(t=>t.name==='schedule_reminder'));
+});

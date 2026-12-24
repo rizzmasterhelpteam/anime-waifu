@@ -38,7 +38,62 @@
  }
  voiceToggle.addEventListener('click',()=>controlVoice(voiceAction));
  voiceCancel.addEventListener('click',()=>controlVoice('stop'));
- async function refresh(){const r=await send('CLOUD_STATUS');signed.hidden=!r.user;document.getElementById('cloud-login').hidden=Boolean(r.user);status.textContent=r.user?'Signed in as '+r.user.email:'Sign in to save settings and use live voice. The companion also works offline.';}
+ const memoryEnabled = document.getElementById('memory-enabled');
+ const memoryNotes = document.getElementById('memory-notes');
+ const memoryRecap = document.getElementById('memory-recap');
+ const memorySave = document.getElementById('memory-save');
+ const memoryClear = document.getElementById('memory-clear');
+ const memoryStatus = document.getElementById('memory-status');
+ let memoryUser = null;
+ let memoryBusy = false;
+ let memoryRevision = 0;
+
+ function renderMemory() {
+  memoryEnabled.disabled = memorySave.disabled = memoryClear.disabled = !memoryUser || memoryBusy;
+  memoryNotes.disabled = memoryRecap.disabled = memoryEnabled.disabled || !memoryEnabled.checked;
+ }
+ async function loadMemory(userId) {
+  const revision = ++memoryRevision;
+  memoryUser = null;
+  memoryEnabled.checked = false;
+  memoryNotes.value = memoryRecap.value = memoryStatus.textContent = '';
+  renderMemory();
+  if (!userId) return;
+  try {
+   const memory = await send('CLOUD_MEMORY_GET');
+   if (revision !== memoryRevision || memory.userId !== userId) return;
+   memoryUser = userId;
+   memoryEnabled.checked = memory.enabled;
+   memoryNotes.value = memory.notes;
+   memoryRecap.value = memory.recap;
+   renderMemory();
+  } catch (error) {
+   if (revision === memoryRevision) memoryStatus.textContent = error.message;
+  }
+ }
+ async function saveMemory(enabled) {
+  if (!memoryUser || memoryBusy) return;
+  if (!enabled && !window.confirm('Delete your saved conversation memory?')) return;
+  const userId = memoryUser;
+  memoryBusy = true;
+  renderMemory();
+  try {
+   await send('CLOUD_MEMORY_SAVE', {
+    expectedUserId:userId, enabled, notes:memoryNotes.value, recap:memoryRecap.value
+   });
+   await loadMemory(userId);
+   if (memoryUser === userId) memoryStatus.textContent = enabled ? 'Memory saved for your next call.' : 'Memory deleted.';
+  } catch (error) {
+   memoryStatus.textContent = error.message;
+  } finally {
+   memoryBusy = false;
+   renderMemory();
+  }
+ }
+ memoryEnabled.addEventListener('change', renderMemory);
+ memorySave.addEventListener('click', () => saveMemory(memoryEnabled.checked));
+ memoryClear.addEventListener('click', () => saveMemory(false));
+ async function refresh(){const r=await send('CLOUD_STATUS');signed.hidden=!r.user;document.getElementById('cloud-login').hidden=Boolean(r.user);status.textContent=r.user?'Signed in as '+r.user.email:'Sign in to save settings and use live voice. The companion also works offline.';await loadMemory(r.user?.id);}
  document.querySelector('[data-tab="account"]').addEventListener('click',()=>{if(details.open)refresh().catch(e=>status.textContent=e.message);else details.open=true;});
  details.addEventListener('toggle',()=>{if(details.open)refresh().catch(e=>status.textContent=e.message);});
  for(const button of details.querySelectorAll('[data-cloud-action]'))button.addEventListener('click',async()=>{

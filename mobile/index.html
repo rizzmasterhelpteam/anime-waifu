@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#141519" />
+    <link rel="icon" href="/buddy.png">
+    <link rel="stylesheet" href="/intro.css">
+    <title>Anime Buddy</title>
+  </head>
+  <body>
+    <div id="buddy-intro" aria-label="Anime Buddy">
+      <div class="scene" aria-hidden="true">
+        <div class="mark"><img src="/buddy.png" alt=""><b>Anime <span>Buddy</span></b><small>✦ &nbsp; AI Companion &nbsp; ✦</small></div>
+        <div class="orbit"></div><div class="ring"></div>
+        <canvas width="345" height="450"></canvas>
+        <div class="tag high left" style="--delay:.94s">Chat <svg viewBox="0 0 24 24"><path d="M5 18Q1 14 2 10C4-1 22 0 22 11Q22 20 10 20L4 23Z"/><path d="M7 11h.5m4 0h.5m4 0h.5"/></svg></div>
+        <div class="tag high right" style="--delay:1.04s">Voice<br>Buddy <svg viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="13" rx="4"/><path d="M5 11a7 7 0 0 0 14 0m-7 7v4m-4 0h8"/></svg></div>
+        <div class="tag low left" style="--delay:1.14s">Mood<br>Boost <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M7 10q1-3 3 0m4 0q1-3 3 0M7 14q5 8 10 0Z"/></svg></div>
+        <div class="tag low right" style="--delay:1.24s">Fun<br>Talks ✧</div>
+      </div>
+    </div>
+    <script src="/intro.js"></script>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>

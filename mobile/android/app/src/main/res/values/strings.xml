@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Anime Buddy</string>
+    <string name="title_activity_main">Anime Buddy</string>
+    <string name="package_name">com.vantalum.animebuddy</string>
+    <string name="custom_url_scheme">com.vantalum.animebuddy</string>
+</resources>

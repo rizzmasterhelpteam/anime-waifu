@@ -10,3 +10,15 @@ verify_jwt = false
 [functions.companion-voice]
 # Validates the caller with Auth before issuing a constrained, short-lived token.
 verify_jwt = false
+
+[functions.android-access]
+# The function verifies Supabase tokens and Google Pub/Sub push identity.
+verify_jwt = false
+
+[functions.buddy-onboarding]
+# Validates the user with Supabase Auth before access.
+verify_jwt = false
+
+[functions.buddy-text]
+# Authenticated in the function before allocating the daily quota.
+verify_jwt = false

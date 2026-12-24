@@ -313,9 +313,16 @@
     return Number.isFinite(n) && n > 0 ? n : 0;
   }
 
+  function normalizeCrimsonAddress(value) {
+    if (typeof value !== "string") return "";
+    const name = value.normalize("NFC").trim().replace(/\s+/g, " ");
+    return name.length <= 24 && /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} .'’-]*$/u.test(name) ? name : "";
+  }
+
   const DEFAULT_SETTINGS = {
     enabled: true,
     name: "Seraphina",
+    crimsonAddress: "",
     renderMode: "2d", // "3d" | "2d"
     modelSource: "auto", // "auto" | "custom" | "starter"
     activeModel: "seraphina", // "seraphina" | "gothic_red"
@@ -391,7 +398,7 @@
     touch(now, crimson=false) {
       if(now-this.lastTouch<1800 || now<this.ignoreUntil) return null;
       this.lastTouch=now;
-      if(this.stage===3){this.stage=4;this.elapsed=0;this.next=90000+this.random()*30000;this.ignoreUntil=now+(crimson?5500:2800);return 'sidestep';}
+      if(this.stage===3 && !crimson){this.stage=4;this.elapsed=0;this.next=90000+this.random()*30000;this.ignoreUntil=now+2800;return 'sidestep';}
       const wasGarden=this.stage===1;
       this.elapsed=0; this.stage=wasGarden?1:0; this.next=90000+this.random()*30000;
       return wasGarden?'showPlant':'greet';
@@ -474,6 +481,7 @@
     MAX_MOTION_BUBBLES,
     DEFAULT_MOTION_QUOTES,
     normalizeMotionQuotes,
+    normalizeCrimsonAddress,
     DEFAULT_QUOTES,
     DEFAULT_SETTINGS,
     DEFAULT_TIMER,

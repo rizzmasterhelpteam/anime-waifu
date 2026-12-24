@@ -1,4 +1,4 @@
-# Supabase setup — Anime waifu
+# Supabase setup — Anime Assistant
 
 Project: `kzagpsiqmpxohpwjlmuo` (Singapore). No Vercel deployment is required.
 

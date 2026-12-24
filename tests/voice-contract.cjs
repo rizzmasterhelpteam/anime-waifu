@@ -8,14 +8,23 @@ const read=p=>fs.readFileSync(path.join(__dirname,'..',p),'utf8');
 async function endpointChecks(){
  let handler,providerConfig,authStatus=200,anonymous=false,quotaOK=true,key='server-test-key',calls=0,providerStatus;
  const logs=[];
+ let memory = [];
  const source=read('supabase/functions/companion-voice/index.ts').replace(/^import .*;\r?\n/,'');
- const context={Response,Request,Headers,AbortSignal,TextDecoder,TextEncoder,Uint8Array,crypto:require('node:crypto').webcrypto,Date,JSON,Modality:{AUDIO:'AUDIO'},
-  Behavior:{NON_BLOCKING:'NON_BLOCKING'},StartSensitivity:{START_SENSITIVITY_LOW:'START_SENSITIVITY_LOW'},EndSensitivity:{END_SENSITIVITY_LOW:'END_SENSITIVITY_LOW'},
+ const context={Response,Request,Headers,AbortSignal,TextDecoder,TextEncoder,Uint8Array,URL,crypto:require('node:crypto').webcrypto,Date,JSON,Modality:{AUDIO:'AUDIO'},
+  Behavior:{NON_BLOCKING:'NON_BLOCKING',BLOCKING:'BLOCKING'},StartSensitivity:{START_SENSITIVITY_LOW:'START_SENSITIVITY_LOW'},EndSensitivity:{END_SENSITIVITY_LOW:'END_SENSITIVITY_LOW'},
   ActivityHandling:{NO_INTERRUPTION:'NO_INTERRUPTION'},
   Deno:{env:{get:n=>({SUPABASE_URL:'https://test.invalid',SUPABASE_ANON_KEY:'public',SUPABASE_SERVICE_ROLE_KEY:'private',GEMINI_API_KEY:key})[n]},serve:fn=>handler=fn},
   console:{info:line=>logs.push(JSON.parse(line))},
-  fetch:async url=>String(url).endsWith('/user')?new Response(JSON.stringify({id:'user-one',is_anonymous:anonymous}),{status:authStatus}):
-   Response.json(quotaOK?{allowed:true}:{allowed:false,retry_after:456}),
+  fetch:async (url, options)=>{
+   if(String(url).includes('/rest/v1/companion_memory?')){
+    assert.equal(new URL(url).searchParams.get('user_id'),'eq.user-one');
+    assert.equal(options.headers.authorization,'Bearer valid');
+    assert.equal(options.headers.apikey,'public');
+    return Response.json(memory);
+   }
+   if(String(url).endsWith('/user'))return new Response(JSON.stringify({id:'user-one',is_anonymous:anonymous}),{status:authStatus});
+   return Response.json(quotaOK?{allowed:true}:{allowed:false,retry_after:456});
+  },
   GoogleGenAI:class{constructor(){this.authTokens={create:async p=>{
    calls++;providerConfig=p.config;
    if(providerStatus)throw Object.assign(Error('private upstream message'),{status:providerStatus});
@@ -44,6 +53,11 @@ async function endpointChecks(){
  assert.equal(calls,0,'Rejected requests must not call Gemini');
  assert.equal((await request({character:'demon_queen'},'Test obsolete-code')).status,401);
  for(const character of ['seraphina','gothic_red','demon_queen']){
+  const upgraded=await request({character,liveModel:'gemini-live-1',motionVersion:4});
+  assert.equal(upgraded.status,200);
+  assert.equal((await upgraded.json()).model,'gemini-live-1');
+  assert.equal(providerConfig.liveConnectConstraints.model,'gemini-live-1');
+  assert.equal(providerConfig.liveConnectConstraints.config.thinkingConfig,undefined);
   const response=await request({character,model:'gemini-3.8-live-extended-thinking'});assert.equal(response.status,200);
   const result=await response.json();assert.equal(result.model,'gemini-3.8-live');assert.equal(result.token,'auth_tokens/short-lived-test');
   assert(!JSON.stringify(result).includes('server-test-key'));
@@ -55,6 +69,14 @@ async function endpointChecks(){
   assert.equal(config.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,character==='gothic_red'?'Leda':'Sulafat');
   assert.equal(result.character,character);
   assert.equal(config.systemInstruction.includes('puny mortal'),character==='demon_queen');
+  assert.equal(config.systemInstruction.includes('"Big Brother"'),character==='gothic_red');
+  assert.match(config.systemInstruction,/volunteer something you were doing/);
+  assert.match(config.systemInstruction,/asked for a story, tell a complete scene/);
+  assert.doesNotMatch(config.systemInstruction,/one or two per turn/);
+  for (const [owner, detail] of Object.entries({seraphina:'balcony garden',gothic_red:'sketchbook full of sleeve designs',demon_queen:'moonlit conservatory'})) {
+   assert.equal(config.systemInstruction.includes(detail),owner===character);
+  }
+  if (character === 'gothic_red') assert.match(config.systemInstruction,/completely platonic and sibling-like/);
   assert.equal((await request({character,motionVersion:1,resumptionHandle:'previous-conversation'})).status,200);
   const motionConfig=providerConfig.liveConnectConstraints.config;
   assert(motionConfig.inputAudioTranscription);
@@ -69,7 +91,42 @@ async function endpointChecks(){
   const cue = providerConfig.liveConnectConstraints.config.tools[0].functionDeclarations[0];
   assert.equal(cue.name,'perform_companion_cue');
   assert.equal(cue.parametersJsonSchema.properties.expression.enum.includes('blush'),character!=='demon_queen');
+  assert.equal((await request({character,motionVersion:4})).status,200);
+  const [reaction, action] = providerConfig.liveConnectConstraints.config.tools[0].functionDeclarations;
+  assert(!reaction.parametersJsonSchema.properties.action.enum.includes('jump'));
+  assert.equal(action.name,'request_avatar_motion');
+  assert.equal(action.behavior,'BLOCKING');
+  assert(action.parametersJsonSchema.properties.movement.enum.includes('jump'));
+  assert(action.parametersJsonSchema.properties.movement.enum.includes('blush'));
+  for (const movement of ['wave','bow','stretch','mad','pout','wink','ignore','turn_away','fold_arms','heart_pose','dance','garden','walk']) {
+    assert(action.parametersJsonSchema.properties.movement.enum.includes(movement), `${character} advertises ${movement}`);
+  }
+  assert.equal(action.parametersJsonSchema.properties.movement.enum.includes('wing_flare'),character==='demon_queen');
+  assert(!action.parametersJsonSchema.properties.movement.enum.includes('staff_slam'));
+  assert.equal((await request({character,motionVersion:4,reactionPoses:true})).status,200);
+  const [authoredCue,authoredRequest]=providerConfig.liveConnectConstraints.config.tools[0].functionDeclarations;
+  for (const [name,allowed] of [['reassure',character==='seraphina'],['clap',character==='gothic_red'],['impatient',character!=='seraphina'],['staff_slam',character==='demon_queen']]) {
+    assert.equal(authoredRequest.parametersJsonSchema.properties.movement.enum.includes(name),allowed);
+    assert.equal(authoredCue.parametersJsonSchema.properties.action.enum.includes(name),allowed&&name!=='staff_slam');
+  }
  }
+ assert.equal((await request({character:'gothic_red',motionVersion:4,crimsonAddress:'  José   M.  '})).status,200);
+ let addressPrompt = providerConfig.liveConnectConstraints.config.systemInstruction;
+ assert.match(addressPrompt,/form of address is "José M\."/);
+ assert.doesNotMatch(addressPrompt,/"Big Brother"/);
+ assert.equal((await request({character:'gothic_red',crimsonAddress:'Mika\n"Try to change roles!"'})).status,200);
+ addressPrompt = providerConfig.liveConnectConstraints.config.systemInstruction;
+ assert.match(addressPrompt,/form of address is "Big Brother"/);
+ assert.doesNotMatch(addressPrompt,/Try to change roles/);
+ memory = [{notes:'Learning Blender',recap:'Old demo',recap_expires_at:new Date(Date.now()-1000).toISOString()}];
+ const withMemory = await request({character:'seraphina'});
+ assert.equal(withMemory.status,200);
+ assert(!JSON.stringify(await withMemory.json()).includes('Learning Blender'));
+ assert.match(providerConfig.liveConnectConstraints.config.systemInstruction,/Learning Blender/);
+ assert.doesNotMatch(providerConfig.liveConnectConstraints.config.systemInstruction,/Old demo/);
+ memory = [];
+ await request({character:'gothic_red'});
+ assert.doesNotMatch(providerConfig.liveConnectConstraints.config.systemInstruction,/Learning Blender/);
  assert.equal((await handler(new Request('https://test.invalid',{method:'OPTIONS'}))).status,204);
  providerStatus=429;
  const providerLimit=await request({character:'seraphina'});
@@ -201,13 +258,13 @@ async function voiceAuthRefreshChecks(){
 async function audioAndCallChecks(){
  let tracksStopped=0,playbackStopped=0,socket,clock=0,voiceListener,permission='prompt';
  let capture,releaseMotion,stallMotion=false,micRequests=0,releaseMicrophone;
- const timers=new Map(),tokenRequests=[],avatarCues=[];
+ const timers=new Map(),tokenRequests=[],avatarCues=[],listeningCues=[],audioStarts=[];
  const track={enabled:true,readyState:'live',addEventListener(){},stop(){tracksStopped++;}},stream={getTracks:()=>[track],getAudioTracks:()=>[track]};
  let audio, lastSource;
  class AudioContext{constructor(){audio=this;this.state='running';this.sampleRate=16000;this.currentTime=0;this.destination={};this.audioWorklet={addModule:async()=>{}};}
   async resume(){} async close(){}createMediaStreamSource(){return{connect(){},disconnect(){}};}createBuffer(){return{copyToChannel(){},duration:0.02};}
   createAnalyser(){return{connect(){},getFloatTimeDomainData(){}};}
-  createBufferSource(){return lastSource={connect(){},disconnect(){},start(){},stop(){playbackStopped++;}};}}
+  createBufferSource(){return lastSource={connect(){},disconnect(){},start(when){audioStarts.push(when);},stop(){playbackStopped++;}};}}
  class WebSocket{static OPEN=1;constructor(url){socket=this;this.url=url;this.readyState=1;this.bufferedAmount=0;this.sent=[];}send(s){this.sent.push(JSON.parse(s));}close(){this.readyState=3;}}
  const context={window:{addEventListener(){}},navigator:{permissions:{query:async()=>({state:'prompt'})},mediaDevices:{getUserMedia:async()=>{
   micRequests++;
@@ -215,7 +272,7 @@ async function audioAndCallChecks(){
   if(permission!=='granted')throw Object.assign(Error('Microphone denied'),{name:'NotAllowedError'});
   return stream;
  }}},AudioContext,AudioWorkletNode:class{constructor(){this.port={};capture=this;}connect(){}disconnect(){}},WebSocket,
-  chrome:{runtime:{id:'test',onMessage:{addListener(fn){voiceListener=fn;}},getURL:p=>'chrome-extension://test/'+p,sendMessage:async m=>m.type==='CLOUD_STATUS'?{ok:true,user:{email:'test'}}:{ok:true,token:'temporary',model:'gemini-3.8-live',expiresAt:new Date(Date.now()+600000).toISOString()}}},
+  chrome:{runtime:{id:'test',onMessage:{addListener(fn){voiceListener=fn;}},getURL:p=>'chrome-extension://test/'+p,sendMessage:async m=>m.type==='CLOUD_STATUS'?{ok:true,user:{email:'test'}}:{ok:true,token:'temporary',model:m.liveModel,expiresAt:new Date(Date.now()+600000).toISOString()}}},
   setTimeout:(fn,delay)=>{const id=++clock;timers.set(id,{fn,delay});return id;},
   clearTimeout:id=>timers.delete(id),setInterval:()=>++clock,clearInterval(){},Date,JSON,Math,Number,Float32Array,Uint8Array,DataView,Set,Promise,encodeURIComponent,
   btoa:s=>Buffer.from(s,'binary').toString('base64'),atob:s=>Buffer.from(s,'base64').toString('binary')};
@@ -224,7 +281,8 @@ async function audioAndCallChecks(){
  context.chrome.runtime.sendMessage=async msg=>{
   if(msg.type==='CLOUD_VOICE_TOKEN')tokenRequests.push(msg);
   if(msg.selectTarget)return {ok:true,tabId:42};
-  if(msg.expression)avatarCues.push(msg);
+  if(msg.action || msg.expression)avatarCues.push(msg);
+  if(msg.listening)listeningCues.push(msg);
   if(stallMotion&&msg.type==='WAIFU_AI_ACTION'&&msg.action){
    return new Promise(resolve=>{releaseMotion=()=>resolve({ok:true});});
   }
@@ -246,14 +304,17 @@ async function audioAndCallChecks(){
  releaseMicrophone();
  await new Promise(r=>setImmediate(r));
  assert(socket.url.includes('Constrained?access_token=temporary'));
- socket.onopen();assert.equal(socket.sent[0].setup.model,'models/gemini-3.8-live');
+ assert.equal(tokenRequests.at(-1).liveModel,'gemini-live-1');
+ socket.onopen();assert.equal(socket.sent[0].setup.model,'models/gemini-live-1');
+ assert.deepEqual(socket.sent[0].setup.inputAudioTranscription,{});
  const receive=async body=>{socket.onmessage({data:JSON.stringify(body)});await new Promise(r=>setImmediate(r));};
  await receive({setupComplete:{}});assert.equal(command('status').state,'on');
  assert.match(socket.sent[1].clientContent.turns[0].parts[0].text,/puny mortal/);
  assert.equal(socket.sent[1].clientContent.turnComplete,true);
  assert([...timers.values()].some(timer=>timer.delay>550000&&timer.delay<556000),'Renew before token expiry');
+ let motionId = 0;
  const callMotion=async action=>{
-  await receive({toolCall:{functionCalls:[{id:action,name:'animate_companion',args:{action}}]}});
+  await receive({toolCall:{functionCalls:[{id:'gesture-'+(++motionId),name:'animate_companion',args:{action}}]}});
   return socket.sent.at(-1).toolResponse.functionResponses[0].response.played;
  };
  assert.equal(await callMotion('jump'),false,'An unrequested jump must be rejected');
@@ -261,9 +322,31 @@ async function audioAndCallChecks(){
  assert.equal(await callMotion('jump'),false,'Mentioning a jump is not a request');
  await receive({serverContent:{inputTranscription:{text:"Don't jump.",finished:true}}});
  assert.equal(await callMotion('jump'),false,'A negative request must be rejected');
- await receive({serverContent:{inputTranscription:{text:'Could you jump?',finished:true}}});
- assert.equal(await callMotion('jump'),true,'A spoken request can trigger a jump');
- assert.equal(await callMotion('jump'),false,'One request may only trigger one gesture');
+ assert.equal(avatarCues.length,0,'Negation and mentions must not animate');
+ await receive({serverContent:{inputTranscription:{text:'Could you do a'}}});
+ assert.equal(avatarCues.length,0,'Wait for the user to finish a command');
+ await receive({serverContent:{inputTranscription:{text:' jump for me?',finished:true}}});
+ assert.equal(avatarCues.length,1,'A complete jump request must play without a Gemini tool call');
+ assert.equal(avatarCues[0].action,'jump');
+ assert.equal(avatarCues[0].provenance,'explicit');
+ assert(avatarCues[0].duration<1.1,'A 2D jump should be brisk');
+ assert(listeningCues.length>0,'Speech should trigger a listening pose');
+ assert.equal(await callMotion('jump'),true,'Gemini receives the result of the already performed jump');
+ assert.equal(avatarCues.length,1,'A redundant tool call must not replay the jump');
+ await receive({serverContent:{turnComplete:true}});
+ stallMotion=true;
+ await receive({serverContent:{inputTranscription:{text:'Jump please.',finished:true}}});
+ assert(releaseMotion,'The request reached the avatar');
+ const request = {id:'confirmed-jump',name:'request_avatar_motion',args:{movement:'jump'}};
+ await receive({toolCall:{functionCalls:[request]}});
+ await receive({toolCall:{functionCalls:[request]}});
+ const acknowledgments=()=>socket.sent.flatMap(packet=>packet.toolResponse?.functionResponses || []).filter(response=>response.id===request.id);
+ assert.equal(acknowledgments().length,0,'The blocking tool cannot claim a jump before the avatar responds');
+ releaseMotion();
+ await new Promise(r=>setImmediate(r));
+ assert.equal(acknowledgments().length,1,'A repeated tool ID gets one acknowledgment');
+ assert.deepEqual(acknowledgments()[0].response,{played:true},'A blocking result should continue Gemini generation once');
+ stallMotion=false;
  await receive({serverContent:{turnComplete:true}});
  assert.equal(await callMotion('tilt'),true,'A conversational gesture can play without a direct request');
  await receive({serverContent:{turnComplete:true}});
@@ -273,10 +356,48 @@ async function audioAndCallChecks(){
  await receive({serverContent:{inputTranscription:{text:'कृपया कूदिए।',finished:true}}});
  assert.equal(await callMotion('jump'),true);
  await receive({serverContent:{turnComplete:true}});
+ avatarCues.length=0;
+ await receive({serverContent:{inputTranscription:{text:'Please blush.'}}});
+ assert.equal(avatarCues.length,0,'A speech fragment must not act without a turn boundary');
+ await receive({serverContent:{turnComplete:true}});
+ assert.equal(avatarCues[0].expression,'blush','Use the reply boundary when Gemini omits the final marker');
+ for (const [text, id, field] of [
+   ['Please wave.', 'wave', 'action'], ['Can you bow?', 'bow', 'action'],
+   ['Stretch please.', 'stretch', 'action'], ['Look angry.', 'mad', 'expression'],
+   ['Please pout.', 'pout', 'expression'], ['Wink at me.', 'wink', 'expression'],
+   ['Ignore me.', 'ignore', 'action'], ['Cross your arms.', 'fold_arms', 'action'],
+   ['Make a heart with your hands.', 'heart_pose', 'action'],
+   ['Dance for me.', 'dance', 'action'], ['Water the plants.', 'garden', 'action'],
+   ['Walk around.', 'walk', 'action']
+ ]) {
+   await receive({serverContent:{turnComplete:true}});
+   avatarCues.length=0;
+   await receive({serverContent:{inputTranscription:{text,finished:true}}});
+   assert.equal(avatarCues.length,1, `${text} must dispatch once`);
+   assert.equal(avatarCues[0][field],id);
+   await receive({toolCall:{functionCalls:[{id:'all-'+id,name:'request_avatar_motion',args:{movement:id}}]}});
+   assert.equal(avatarCues.length,1, 'The tool must reuse the direct result');
+ }
+ await receive({serverContent:{turnComplete:true}});
+ avatarCues.length=0;
+ await receive({serverContent:{inputTranscription:{text:'Thank you for helping me.',finished:true}}});
+ await receive({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:codec.encodePCM(new Float32Array(480))}}]}}});
+ const fallbackTimer=[...timers.values()].find(timer=>timer.delay===15);
+ assert(fallbackTimer,'Schedule a local reaction when Gemini skips the animation tool');
+ fallbackTimer.fn();
+ await new Promise(r=>setImmediate(r));
+ assert.equal(avatarCues[0].expression,'smirk');
+ assert.equal(avatarCues[0].action,'nod');
+ lastSource.onended();
+ audio.currentTime=.035;
+ await receive({serverContent:{turnComplete:true}});
+ avatarCues.length=0;
  await receive({toolCall:{functionCalls:[{id:'face',name:'perform_companion_cue',args:{action:'tilt',expression:'proud'}}]}});
+ assert.equal(socket.sent.at(-1).toolResponse.functionResponses[0].response.queued,true);
+ await receive({serverContent:{turnComplete:true}});
  assert.equal(avatarCues.length,0);
  await receive({serverContent:{modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:codec.encodePCM(new Float32Array(480))}}]}}});
- const scheduledCue=[...timers.values()].find(timer=>timer.delay===15);
+ const scheduledCue=[...timers.values()].find(timer=>Math.abs(timer.delay-15)<.001);
  assert(scheduledCue,'Schedule the combined cue at the PCM source start');
  scheduledCue.fn();
  await new Promise(r=>setImmediate(r));
@@ -284,6 +405,30 @@ async function audioAndCallChecks(){
  assert.equal(avatarCues[0].action,'tilt');
  assert.equal(avatarCues[0].targetTabId,42);
  lastSource.onended();
+ await receive({serverContent:{turnComplete:true}});
+ const pcmPacket = samples => ({serverContent:{modelTurn:{parts:[{
+  inlineData:{mimeType:'audio/pcm;rate=24000',data:codec.encodePCM(samples)}
+ }]}}});
+ const repeatedLine = pcmPacket(new Float32Array(5400).map((_,i)=>Math.sin(i/32)*.15));
+ const pause = pcmPacket(new Float32Array(5400));
+ const startCount = audioStarts.length;
+ await receive(repeatedLine);
+ await receive(repeatedLine);
+ assert.equal(audioStarts.length,startCount+1,'A duplicate audible audio packet must play only once');
+ lastSource.onended();
+ await receive({serverContent:{turnComplete:true}});
+ await receive(repeatedLine);
+ assert.equal(audioStarts.length,startCount+1,'Do not play the same reply again without new input');
+ await receive({serverContent:{turnComplete:true}});
+ await receive({serverContent:{inputTranscription:{text:'Please say it again.',finished:true}}});
+ await receive(repeatedLine);
+ assert.equal(audioStarts.length,startCount+2,'A new user request can hear that audio again');
+ lastSource.onended();
+ await receive(pause);
+ lastSource.onended();
+ await receive(pause);
+ lastSource.onended();
+ assert.equal(audioStarts.length,startCount+4,'Identical silence remains part of the reply');
  socket.bufferedAmount=160000;
  capture.port.onmessage({data:new Float32Array(1600)});
  assert.equal(socket.readyState,1,'Brief microphone congestion must preserve the connection');
@@ -304,7 +449,9 @@ async function audioAndCallChecks(){
  capture.port.onmessage({data:speech});
  assert.equal(inputFrames().length,beforeEcho+1,'A single loud transient must not interrupt a reply');
  capture.port.onmessage({data:speech});
- assert.equal(inputFrames().length,beforeEcho+3,'Sustained speech must include the first qualifying frame');
+ assert.equal(inputFrames().length,beforeEcho+1,'Two frames of echo should not open the gate');
+ capture.port.onmessage({data:speech});
+ assert.equal(inputFrames().length,beforeEcho+4,'Sustained speech must include the first qualifying frame');
  await receive({serverContent:{interrupted:true}});assert.equal(playbackStopped,1,'Barge-in must clear queued audio');
  await receive({toolCallCancellation:{ids:['slow']}});
  releaseMotion();await new Promise(r=>setImmediate(r));
@@ -331,7 +478,8 @@ async function audioAndCallChecks(){
  await new Promise(r=>setImmediate(r));
  assert.notEqual(socket,previousSocket);
  assert.equal(tokenRequests.at(-1).resumptionHandle,'resume-test');
- assert.equal(tokenRequests.at(-1).motionVersion,3);
+ assert.equal(tokenRequests.at(-1).liveModel,'gemini-live-1');
+ assert.equal(tokenRequests.at(-1).motionVersion,4);
  assert.equal(command('status').state,'reconnecting');
  assert.equal(micRequests,2,'A network reconnect must not request microphone permission');
  await receive({setupComplete:{}});

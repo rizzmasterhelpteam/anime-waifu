@@ -1,0 +1,196 @@
+.onboard, .auth.onboard-auth, .commerce-page.onboard-paywall {
+  color:#fff1fc;
+  background:
+    linear-gradient(172deg,#1b1024f0 6%,#30172cdc 64%,#271523ee),
+    url("/worlds/seraphina.png") center/cover fixed;
+  min-height:100dvh;
+}
+.onboard { display:flex; flex-direction:column; }
+.onboard header { position:relative; display:flex; align-items:center; padding:8px 16px; min-height:69px; gap:10px; }
+.onboard header img { width:35px; height:35px; object-fit:cover; object-position:top; border-radius:50%; }
+.onboard-progress { position:absolute; left:50%; transform:translateX(-50%); text-align:center; font-weight:650; }
+.onboard-progress div { display:flex; gap:4px; margin-top:7px; }
+.onboard-progress i { width:18px; height:4px; border-radius:9px; background:#74566e; }
+.onboard-progress .active { background:#e2a5fb; }
+.onboard-inner { flex:1; }
+.onboard-inner h1 { margin:0 0 24px; }
+.onboard-input, .onboard-options button { background:#29192cd9; border:1px solid #bd85b6; border-radius:14px; width:100%; min-height:47px; color:inherit; padding:11px 15px; }
+.onboard-options { display:grid; }
+.onboard-options button { text-align:left; }
+.onboard-options button::before { content:""; display:inline-block; border:1.5px solid currentColor; border-radius:50%; width:15px; height:15px; vertical-align:-2px; }
+.onboard-options button[aria-checked=true] { background:#d59af2; color:#26132f; font-weight:650; }
+.onboard-options button[aria-checked=true]::before { background:radial-gradient(currentColor 0 40%,transparent 46%); }
+.onboard-portrait { width:auto; display:block; }
+.onboard-actions { padding:14px 20px calc(14px + env(safe-area-inset-bottom)); display:grid; gap:10px; }
+.onboard-choices { grid-template-columns: 1fr 1.6fr; }
+.onboard-room { background:linear-gradient(0deg,#251025 2%,transparent 36%),url("/worlds/seraphina.png") center/cover; }
+.onboard-room header { background:#1a1227c8; }
+.onboard-stage { flex:1; display:grid; place-items:end center; min-height:190px; }
+.onboard-wave { width:auto; height:auto; background:center/contain no-repeat url("/assets/sprites/idle.png"); }
+.onboard-wave.has-wave-frame { background:none; }
+.onboard-actions label { text-align:center; }
+.onboard-actions input { accent-color:#d59af2; }
+.onboard-auth .onboard-brand { display:block; margin:18px auto 0; }
+.onboard-auth .auth-art { display:none; }
+.onboard-auth .page-body { background:transparent; }
+.onboard-paywall .commerce-card { background:linear-gradient(125deg,#301932,#48304b); border-color:#b57cae; }
+.onboard-paywall .commerce-plan[aria-pressed=true] { outline:2px solid #dca8f3; outline-offset:-2px; }
+.onboard-paywall .primary,.onboard .primary,.onboard-auth .primary { background:#d59af2; color:#26132f; }
+
+.onboard-inner {padding:clamp(12px,4dvh,42px) 22px 14px;display:flex;flex-direction:column;}
+.onboard-inner h1 {
+  display:flex;align-items:center;gap:14px;min-height:72px;
+  font-size:clamp(21px,6vw,26px);line-height:1.22;letter-spacing:-.65px;
+}
+.quiz-avatar {
+  flex:0 0 56px;height:56px;border-radius:50%;overflow:hidden;
+  background:linear-gradient(145deg,#60456a,#341b38);border:1px solid #ca99d3;
+}
+.quiz-avatar img {width:100%;display:block;}
+.onboard-options {gap:13px;}
+.onboard-options button {display:flex;align-items:center;min-height:58px;line-height:1.35;}
+.onboard-options button::before {flex-shrink:0;margin-right:14px;}
+.onboard-options button[aria-checked=true], .onboard .primary,
+.onboard-auth .primary,.onboard-paywall .primary {
+  background:linear-gradient(165deg,#efbafa,#ce99f7);border:1px solid #efc5ff;color:#26132f;
+}
+.onboard-choices button, .onboard-actions .primary {margin:0;min-height:54px;border-radius:28px;}
+.onboard-choices {gap:14px;}
+.onboard-actions {padding-bottom:calc(24px + env(safe-area-inset-bottom));}
+.onboard-actions label {display:flex;align-items:center;justify-content:center;gap:11px;min-height:48px;margin:0;font-size:16px;}
+.onboard-actions input[type=checkbox] {width:23px;height:23px;min-height:0;margin:0;padding:0;}
+.onboard-input {font-size:16px;margin:0;min-height:54px;}
+.onboard-input::placeholder,.onboard-auth input::placeholder {color:#c1adbf;}
+textarea.onboard-input {resize:none;scroll-margin-bottom:20px;}
+.onboard-portrait {max-height:40dvh;max-width:90%;margin:auto;object-fit:contain;}
+.onboard-room header img {object-fit:cover;object-position:top;}
+.onboard-wave {max-height:44dvh;max-width:78%;}
+.onboard-auth .onboard-brand {width:clamp(90px,18dvh,164px);margin-top:0;padding-top:20px;}
+.onboard-auth h1 {text-align:center;margin:2px 0 16px;}
+.onboard-auth input {background:#271628de;border-color:#c597b9;}
+.onboard-auth .google-button {background:#201526bf;border:1px solid #c597b9;color:white;margin-top:14px;}
+.onboard-auth .primary {margin-top:10px;}
+.onboard-auth .text-button {font-size:14px;}
+.onboard-paywall .commerce-plan {min-height:clamp(98px,15dvh,135px);}
+.onboard-paywall .commerce-plan[aria-pressed=true] {background:linear-gradient(120deg,#513056,#67365e);box-shadow:0 3px 20px #ed99ff22;}
+.onboard-paywall .commerce-plan[aria-pressed=true] strong {color:#f8caff;}
+.onboard-paywall .primary {margin-top:4px;}
+.onboard-paywall .plan-detail {margin:4px 0;color:#f4e4f3;}
+.preview-notice {text-align:center;color:#e5c8e5;font-size:13px;}
+.onboard-paywall .legal {margin-top:0;padding-top:10px;}
+@media(max-height:650px) {
+  .onboard header {min-height:52px;padding-block:4px;}
+  .onboard-inner h1 {min-height:50px;margin-bottom:14px;font-size:21px;}
+  .onboard-options {gap:8px;}
+  .onboard-options button {min-height:48px;padding-block:8px;}
+  .onboard-inner {padding-block:8px;}
+  .onboard-actions {padding-block:10px;}
+  .onboard-portrait {max-height:31dvh;}
+}
+@media(max-height:500px) {
+  .onboard-portrait {display:none;}
+  .onboard-choices {padding-top:6px;}
+}
+
+.commerce-page.onboard-paywall {
+  background:
+    linear-gradient(180deg,#1c11253b 0%,#28132b45 29%,#32182ee8 59%,#2a1429ed 100%),
+    url("/worlds/seraphina.png") center top / cover no-repeat #28142a;
+}
+.onboard-paywall .page-header {
+  max-width: 448px;
+  margin-inline: auto;
+  padding-inline: 16px;
+  color: #fff6fc;
+}
+.onboard-paywall .page-body {
+  width: min(100%, 448px);
+  margin-inline: auto;
+  padding: 0 clamp(16px, 6vw, 25px) 20px;
+  gap: 12px;
+}
+.paywall-hero {
+  position: relative;
+  z-index: 1;
+  height: clamp(148px, 24dvh, 218px);
+  margin-block: 0 -19px;
+  pointer-events: none;
+}
+.paywall-hero img {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  display: block;
+  width: min(72%, 265px);
+  height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+}
+.onboard-paywall .commerce-plan {
+  min-height: clamp(90px, 12.7dvh, 117px);
+  padding: 16px clamp(12px, 4vw, 18px);
+  border-radius: 18px;
+  background: linear-gradient(120deg,#3c213e,#492848);
+  color: #fff4fc;
+}
+.onboard-paywall .commerce-plan[aria-pressed=true] {
+  background: linear-gradient(120deg,#553056,#64345d);
+  box-shadow: 0 2px 18px #e79ef231;
+}
+.onboard-paywall .commerce-plan b { font-size: clamp(15px, 4.6vw, 20px); }
+.onboard-paywall .plan-detail { margin-block: 4px 2px; }
+.onboard-paywall .primary { min-height: 51px; border-radius: 15px; }
+.onboard-paywall .text-button { align-self: center; margin: 0; min-height: 44px; text-underline-offset: 3px; }
+.onboard-paywall .legal { padding-top: 8px; }
+
+
+.onboard-replay {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  justify-self: center;
+}
+
+
+.onboard-caption {
+  width: min(88%, 430px);
+  margin: 16px auto 0;
+  padding: 12px 16px;
+  border: 1px solid #d8a7d8;
+  border-radius: 22px;
+  background: #2b1636ee;
+  text-align: center;
+}
+.onboard-caption p {
+  margin: 0;
+  color: #fff1fc;
+  font-size: 16px;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+}
+.onboard-wait-content {
+  flex: 1;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 14px;
+  width: min(calc(100% - 40px), 330px);
+  margin: 0 auto;
+  padding: 24px 0;
+  text-align: center;
+}
+.onboard-wait-content p { margin: 0; color: #fff1fc; font-size: 16px; }
+.onboard-voice-spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid #d59af24d;
+  border-top-color: #efbafa;
+  border-radius: 50%;
+  animation: intro-voice-spin .85s linear infinite;
+}
+@keyframes intro-voice-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .onboard-voice-spinner { animation: none; }
+}

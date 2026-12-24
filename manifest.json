@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Seraphina — Anime Waifu Companion",
+  "name": "Anime Buddy",
   "version": "1.10.2",
   "description": "Animated 2D companions with natural movement, distinct character designs, tab alerts and a focus timer.",
   "icons": {
@@ -9,7 +9,7 @@
     "128": "assets/icons/icon128.png"
   },
   "action": {
-    "default_title": "Seraphina — Anime Waifu Companion",
+    "default_title": "Anime Buddy",
     "default_popup": "popup/popup.html",
     "default_icon": {
       "16": "assets/icons/icon16.png",

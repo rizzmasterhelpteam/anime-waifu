@@ -1,28 +1,130 @@
 (function () {
  "use strict";
 
- const requestedActions={
-  bow:'bow',stretch:'stretch',jump:'jump',
-  wing_flare:'(?:flare|spread|open|show)(?: me)? (?:your |the )?wings'
+ const spokenCommands = {
+   dance: ["dance|(?:do|show me) (?:a |your )?dance|dance for me", "踊って(?:ください)?", "नाचो|डांस करो"],
+   garden: ["garden|(?:water|tend)(?: the| your)? (?:plants?|garden)|do (?:some )?gardening", "水をあげて", "पौधों को पानी दो"],
+   walk: ["walk|walk around|(?:go for|take) a walk", "歩いて(?:ください)?", "चलो|टहलो"],
+   jump: ["jump|do (?:(?:a|one) )?(?:(?:little|small|quick) )?jump|hop|show me (?:a|your) jump|jump kar(?:o|iye)", "ジャンプ(?:して|してください)|跳んで(?:ください)?|跳ねて(?:ください)?", "कूदो|कूद जाओ|कूदिए|जंप करो|उछलकर दिखाओ"],
+   bow: ["bow|take a bow", "お辞儀(?:して|してください)", "झुको|झुक जाओ|झुकिए"],
+   stretch: ["stretch|do a stretch", "伸び(?:をして|をしてください)", "स्ट्रेच करो|स्ट्रेच कीजिए"],
+   wing_flare: ["(?:flare|spread|open|show)(?: me)? (?:your |the )?wings", "翼を(?:広げて|広げてください)", "पंख फैलाओ|पंख फैलाइए"],
+   wave: ["wave(?: (?:to|at) me)?|give me a wave", "手を振って(?:ください)?", "हाथ हिलाओ|हाथ हिलाइए"],
+   nod: ["nod(?: your head)?", "うなずいて(?:ください)?", "सिर हिलाओ|सिर हिलाइए"],
+   head_shake: ["shake your head", "首を横に振って(?:ください)?", "सिर ना में हिलाओ"],
+   blush: ["blush|show me (?:a|your) blush", "照れて(?:ください)?", "शरमाओ|शरमाइए"],
+   smile: ["smile|give me a smile", "笑顔を見せて(?:ください)?", "मुस्कुराओ|मुस्कुराइए"],
+   laugh: ["laugh|give me a laugh", "笑って(?:ください)?", "हँसो|हंसो"],
+   shy: ["(?:act|look|be) shy", "恥ずかしがって", "शर्माओ"],
+   mad: ["(?:get|act|look|be) (?:mad|angry)|show (?:me )?(?:your )?angry (?:face|expression)", "怒って(?:ください)?", "गुस्सा करो"],
+   pout: ["pout|(?:act|look) upset", "すねて", "मुंह फुलाओ"],
+   surprised: ["(?:act|look|be) surprised", "驚いて", "हैरान हो जाओ"],
+   confused: ["(?:act|look|be) confused", "困って", "उलझन दिखाओ"],
+   thinking: ["(?:act|look) thoughtful|think", "考えて", "सोचो"],
+   eye_roll: ["roll your eyes", "目を回して", "आंखें घुमाओ"],
+   wink: ["wink(?: at me)?|give me a wink", "ウインクして", "आंख मारो"],
+   ignore: ["ignore me", "無視して", "मुझे अनदेखा करो"],
+   turn_away: ["turn (?:away|around)|look away", "横を向いて", "मुड़ जाओ"],
+   look_back: ["look back(?: at me)?", "振り返って", "पीछे देखो"],
+   fold_arms: ["(?:fold|cross) your arms", "腕を組んで", "बाहें मोड़ो"],
+   point: ["point(?: (?:at|to) me)?", "指さして", "इशारा करो"],
+   present: ["(?:present|show) (?:yourself|something)", "紹介して", "दिखाओ"],
+   victory: ["celebrate|(?:do|show me) (?:a )?(?:victory pose|peace sign)", "喜んで", "जश्न मनाओ"],
+   heart_pose: ["(?:make|show|do)(?: me)? (?:a )?heart(?: (?:pose|with your hands))?", "ハートを作って", "दिल बनाओ"],
+   tilt: ["tilt your head", "首をかしげて", "सिर झुकाओ"],
+   lean_in: ["lean in|listen(?: to me)?", "聞いて", "सुनो"],
+   impatient: ["(?:tap|stomp) (?:your )?foot|(?:act|look|be) impatient", "足を鳴らして", "पैर पटककर दिखाओ"],
+   reassure: ["(?:reassure|comfort) me|open your arms", "励まして", "मुझे दिलासा दो"],
+   clap: ["clap(?: your hands)?|give me a clap", "拍手して", "ताली बजाओ"],
+   staff_slam: ["(?:slam|stamp|tap) (?:your |the )?staff", "杖を地面に打ちつけて", "अपनी छड़ी पटको"],
+   smirk: ["smirk", "にやりとして", "मुस्कुराकर दिखाओ"],
+   proud: ["(?:act|look|be) proud", "誇らしくして", "गर्व दिखाओ"],
+   embarrassed: ["(?:act|look|be) embarrassed", "恥ずかしがってください", "शर्मिंदा हो जाओ"],
+   neutral: ["(?:relax|reset|normal face)|(?:look|act) normal", "普通にして", "सामान्य हो जाओ"]
  };
- function isSpokenRequest(c,action){
-  const request=c.transcript?.toLowerCase().replace(/[’]/g,"'").trim()||'';
-  if(Date.now()-c.transcriptAt>20000 || /\b(?:don't|do not|never|stop|without|not|no)\b/.test(request))return false;
-  const prefix='(?:^|[.!?,]\\s*|\\band\\s+)(?:(?:hey )?(?:seraphina|crimson|demon queen),?\\s+)?(?:(?:can|could|would|will) you\\s+)?(?:please\\s+)?';
-  const suffix='(?:\\s+(?:for me|please|once|a little|now))*[.!?]*$';
-  if (new RegExp(prefix+requestedActions[action]+suffix).test(request)) return true;
-  const command = {
-    bow: ["お辞儀(?:して|してください)", "झुको|झुक जाओ|झुकिए"],
-    stretch: ["伸び(?:をして|をしてください)", "स्ट्रेच करो|स्ट्रेच कीजिए"],
-    jump: ["ジャンプ(?:して|してください)|跳んで(?:ください)?", "कूदो|कूद जाओ|कूदिए"],
-    wing_flare: ["翼を(?:広げて|広げてください)", "पंख फैलाओ|पंख फैलाइए"]
-  }[action];
-  return command?.some(pattern =>
-    new RegExp("^(?:お願い[、 ]*|कृपया\\s+)?(?:" + pattern + ")[。！？?!.।]*$").test(request)
-  ) === true;
+ const requestOnly = new Set(["jump", "bow", "stretch", "wing_flare", "heart_pose", "dance", "garden", "walk", "staff_slam"]);
+ const explicitExpressions = new Set(["neutral", "blush", "smile", "laugh", "shy", "mad", "pout", "surprised", "confused", "thinking", "wink", "eye_roll", "smirk", "proud", "embarrassed"]);
+ const requestTool = "request_avatar_motion";
+ const requestPrefix = /^(?:(?:hey|okay|ok)[,\s]+)?(?:(?:seraphina|crimson|demon queen)[,\s]+)?(?:(?:can|could|would|will) you\s+|(?:i want|i'd like) you to\s+)?(?:please[,\s]+)?/i;
+ const requestSuffix = /(?:[,\s]+(?:for me|please|once|a little|real quick|right now|now|for a second))+$/i;
+
+ function negatesMotion(text) {
+   return /\b(?:don['’]t|do not|never|stop|without|not|no)\b/i.test(text) ||
+     /(?:しないで|やめて|ないで|禁止|मत|नहीं)/u.test(text);
  }
- const contextualActions=new Set(['nod','head_shake','tilt','lean_in','chuckle','victory','regal_lift','wave']);
- const faceCues = new Set(["neutral", "smile", "blush", "shy", "laugh", "surprised", "mad", "pout", "proud", "smirk"]);
+
+ function requestedCue(id, character) {
+   if (!Object.hasOwn(spokenCommands, id) || (id === "wing_flare" && character !== "demon_queen")) return null;
+   const authored = { impatient:["gothic_red","demon_queen"], reassure:["seraphina"], clap:["gothic_red"], staff_slam:["demon_queen"] };
+   if (Object.hasOwn(authored,id) && (!globalThis.WAIFU_REACTIONS || !authored[id].includes(character))) return null;
+   return explicitExpressions.has(id) ? {expression:id} : {action:id};
+ }
+
+ function directCue(c) {
+   if (!c.transcript || Date.now() - c.transcriptAt > 20000) return null;
+   const text = c.transcript.normalize("NFKC").toLowerCase().replace(/[’]/g, "'").trim();
+   if (negatesMotion(text)) return null;
+   const clean = text.replace(/[。！？?!.।]+$/u, "").trim();
+   const english = clean.replace(requestPrefix, "").replace(requestSuffix, "").trim();
+   const regional = clean.replace(/^(?:お願い[、 ]*|कृपया\s+)/u, "");
+   for (const [id, [en, ja, hi]] of Object.entries(spokenCommands)) {
+     if (new RegExp("^(?:" + en + ")$").test(english) ||
+         new RegExp("^(?:" + ja + "|" + hi + ")$", "u").test(regional)) {
+       return requestedCue(id, c.character);
+     }
+   }
+   return null;
+ }
+
+ function contextualCue(c) {
+   if (!c.transcript || Date.now() - c.transcriptAt > 20000) return null;
+   const text = c.transcript.toLowerCase();
+   const queen = c.character === "demon_queen";
+   if (globalThis.WAIFU_REACTIONS) {
+     if (c.character === "seraphina" && /\b(?:i (?:feel|am|was) (?:sad|worried|upset|overwhelmed)|i had a (?:bad|rough) day|i failed)\b/u.test(text)) return {action:"reassure"};
+     if (c.character === "gothic_red" && /\b(?:i (?:passed|won|did it|got the job)|good news|we did it)\b/u.test(text)) return {action:"clap",expression:"laugh"};
+     if (/\b(?:i (?:feel|am|was) (?:sad|worried|upset|overwhelmed)|i had a (?:bad|rough) day|i failed)\b/u.test(text))
+       return queen ? {action:"lean_in",expression:"neutral"} : {action:"nod",expression:"thinking"};
+   }
+   if (/\b(?:you(?:'re| are| look) (?:so |really |very )?(?:cute|adorable|pretty|beautiful)|i like your (?:voice|smile))\b|かわいい|可愛い|तुम बहुत प्यारी/u.test(text)) {
+     if (queen) return { expression:"proud", action:"regal_lift" };
+     return { expression:"blush", action:c.character === "gothic_red" ? "tilt" : "nod" };
+   }
+   if (/\b(?:i (?:passed|won|did it|got the job)|good news|we did it)\b|やった|जीत गया|जीत गई/u.test(text)) {
+     return queen ? { expression:"proud", action:"nod" } : { expression:"smile", action:"nod" };
+   }
+   if (/\b(?:thank you|thanks|i appreciate it)\b|ありがとう|धन्यवाद/u.test(text)) {
+     return { expression:queen ? "smirk" : "smile", action:"nod" };
+   }
+   if (/\b(?:you (?:made me laugh|crack me up)|that's hilarious)\b/u.test(text)) {
+     return queen ? { expression:"smirk" } : { expression:"laugh", action:"chuckle" };
+   }
+   return null;
+ }
+
+ function dispatchCue(s, c, cue, provenance, targetTabId) {
+   if (session !== s || s.connection !== c) return Promise.resolve({played:false, reason:"call_ended"});
+   const timeout = ["dance", "garden"].includes(cue.action) ? 18000 : 2800;
+   return deadline(message(s, "WAIFU_AI_ACTION", { ...cue, provenance, targetTabId }), timeout, "AVATAR_TIMEOUT")
+     .then(() => ({played:true}), error => {
+       if (provenance === "explicit") diagnostic(s, "avatar", error.code || "AVATAR_UNAVAILABLE", c);
+       return {played:false, reason:"avatar_unavailable"};
+     });
+ }
+
+ function dispatchDirectCue(s, c, cue = directCue(c)) {
+   if (c.directMotion) return c.directMotion;
+   if (!cue) return null;
+   clearAvatarCues(c);
+   c.motionUsed = true;
+   const motion = cue.action === "jump" ? { ...cue, duration:.92 } : cue;
+   c.usedSpeechRevision = s.speechRevision;
+   c.directMotion = { cue, result:dispatchCue(s, c, motion, "explicit") };
+   return c.directMotion;
+ }
+
+ const contextualActions = new Set(["nod", "head_shake", "tilt", "lean_in", "chuckle", "victory", "regal_lift", "wave", "fold_arms", "turn_away", "look_back", "point", "present", "ignore", "impatient", "reassure", "clap"]);
+ const faceCues = explicitExpressions;
 
  function clearAvatarCues(c) {
    for (const cancel of c?.cueCancels || []) cancel();
@@ -54,32 +156,72 @@
    });
  }
 
- async function handleMotionTool(s,c,tool){
-  const { action, expression } = tool.args || {};
-  const explicit = typeof action === "string" && Object.hasOwn(requestedActions, action);
-  const cueTool = tool.name === "perform_companion_cue";
-  if ((!cueTool && tool.name !== "animate_companion") || (!action && !expression) ||
-      (action && !explicit && !contextualActions.has(action)) ||
-      (expression && !faceCues.has(expression))) return {played:false};
-  if(c.motionUsed||(explicit&&!isSpokenRequest(c,action)))return {played:false};
-  c.motionUsed=true;
-  try{
-   const synchronized = cueTool && (!explicit || Boolean(expression));
-   let target;
-   if (synchronized) {
-     const playback = waitForPlayback(s, c);
-     target = await deadline(message(s, "WAIFU_AI_ACTION", { selectTarget: true }), 1500, "AVATAR_TIMEOUT");
-     if (!await playback || session !== s || s.connection !== c || !c.pendingTools.has(tool.id)) return {played:false};
+ // Older deployed voice schemas still know the common equivalent gestures.
+ // If the Android transcript parser already performed the more specific pose,
+ // acknowledge that equivalent tool request without playing a second gesture.
+ function samePerformedMotion(cue, movement) {
+   const performed = cue?.action || cue?.expression;
+   if (!performed || !movement) return false;
+   if (performed === movement) return true;
+   if (!globalThis.WAIFU_REACTIONS) return false;
+   const equivalents = {reassure:["present"],clap:["laugh","victory","chuckle"],
+     staff_slam:["mad","wing_flare"],impatient:["mad","pout"]};
+   return equivalents[performed]?.includes(movement) === true;
+ }
+
+ function handleRequestedMotion(s, c, movement) {
+   const cue = requestedCue(movement, c.character);
+   if (!cue) return {played:false, reason:"unsupported"};
+   const sameCue = other => samePerformedMotion(other, movement);
+   if (c.directMotion) {
+     return sameCue(c.directMotion.cue) ? c.directMotion.result : {played:false, reason:"already_handled"};
    }
-   let timeout;
+   const text = (c.transcript || "") + " " + (c.interimTranscript || "");
+   if (negatesMotion(text)) return {played:false, reason:"not_requested"};
+   const recognized = directCue(c);
+   if (recognized && !sameCue(recognized)) return {played:false, reason:"not_requested"};
+   // The blocking tool can understand phrasing outside our exact command list.
+   // Require a fresh near-end microphone utterance before accepting that fallback.
+   if (!recognized && (!s.lastMicSpeechAt || Date.now() - s.lastMicSpeechAt > 6500 ||
+       c.usedSpeechRevision === s.speechRevision)) return {played:false, reason:"not_requested"};
+   return dispatchDirectCue(s, c, cue).result;
+ }
+
+ async function handleMotionTool(s, c, tool) {
+   if (tool.name === requestTool) return handleRequestedMotion(s, c, tool.args?.movement);
+   const {action, expression} = tool.args || {};
+   const explicit = requestOnly.has(action);
+   const cueTool = tool.name === "perform_companion_cue";
+   if ((!cueTool && tool.name !== "animate_companion") || (!action && !expression) ||
+       (action && !explicit && !contextualActions.has(action)) ||
+       (expression && !faceCues.has(expression))) return {played:false};
+   if (c.directMotion && samePerformedMotion(c.directMotion.cue, action || expression)) return c.directMotion.result;
+   if (c.motionUsed || (explicit && directCue(c)?.action !== action)) return {played:false};
+   c.motionUsed = true;
+   if (cueTool && (!explicit || expression)) {
+     if (s.model === "gemini-live-1" && s.audio) {
+       // Live 1 can wait for this response before sending the first audio frame.
+       // Acknowledge the queue now and run the gesture when playback starts.
+       c.queuedCue = tool.id;
+       dispatchOnPlayback(s, c, {action, expression}, tool.id).finally(() => {
+         if (c.queuedCue === tool.id) c.queuedCue = null;
+       });
+       return {queued:true};
+     }
+     return dispatchOnPlayback(s, c, {action, expression}, tool.id);
+   }
+   return dispatchCue(s, c, {action, expression}, explicit ? "explicit" : "contextual");
+ }
+
+ async function dispatchOnPlayback(s, c, cue, toolId) {
+   const playback = waitForPlayback(s, c);
    try {
-    await Promise.race([
-     message(s,'WAIFU_AI_ACTION',{action, expression, targetTabId: target?.tabId, provenance:explicit?'explicit':'contextual'}),
-     new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Animation timed out')),1500);})
-    ]);
-   } finally {clearTimeout(timeout);}
-   return {played:true};
-  }catch{return {played:false};}
+     const target = await deadline(message(s, "WAIFU_AI_ACTION", {selectTarget:true}), 1500, "AVATAR_TIMEOUT");
+     if (!await playback || (toolId && !c.pendingTools.has(toolId) && c.queuedCue !== toolId)) return {played:false};
+     return dispatchCue(s, c, cue, "contextual", target.tabId);
+   } catch {
+     return {played:false};
+   }
  }
 
  function rms(samples){
@@ -90,42 +232,72 @@
  function sendMicrophone(s,samples){
   send(s.connection,{realtimeInput:{audio:{data:WAIFU_VOICE_AUDIO.encodePCM(samples),mimeType:'audio/pcm;rate=16000'}}});
  }
- function captureMicrophone(s,samples){
-  if(!s.sources.size && Date.now()-(s.playbackEndedAt||0)>160){
-   s.bargeCandidate=null;
-   sendMicrophone(s,samples);
-   return;
-  }
-  // Echo cancellation leaves some speaker audio behind. Require sustained near-field
-  // speech during playback, keeping the first qualifying frame as speech pre-roll.
-  const now=Date.now();
-  if(now<(s.bargeUntil||0)){
-   if(rms(samples)>.022){
-    s.bargeUntil=now+450;
-    s.lastBargeAt=now;
+ function showListening(s) {
+   const now = Date.now();
+   if (now - (s.lastListeningCue || 0) < 350) return;
+   s.lastListeningCue = now;
+   deliver(s, "WAIFU_AI_ACTION", {listening:true, userSpoke:true}).catch(() => {});
+ }
+
+ function markMicSpeech(s, now) {
+   if (!s.lastMicSpeechAt || now - s.lastMicSpeechAt > 650) {
+     s.speechRevision = (s.speechRevision || 0) + 1;
    }
-   sendMicrophone(s,samples);
-   return;
-  }
-  if(rms(samples)>Math.max(.027,(s.speakerLevel||0)*.24)){
-   if(s.bargeCandidate){
-    s.bargeUntil=now+450;
-    s.lastBargeAt=now;
-    sendMicrophone(s,s.bargeCandidate);
-    sendMicrophone(s,samples);
-    s.bargeCandidate=null;
-   }else s.bargeCandidate=samples;
-   return;
-  }
-  s.bargeCandidate=null;
-  if(!s.silentFrame||s.silentFrame.length!==samples.length)s.silentFrame=new Float32Array(samples.length);
-  sendMicrophone(s,s.silentFrame);
+   s.lastMicSpeechAt = now;
+   showListening(s);
+ }
+
+ function captureMicrophone(s, samples) {
+   const now = Date.now();
+   const level = rms(samples);
+   const speaking = level > Math.max(.013, (s.micFloor || 0) * 2.8);
+   if (!s.sources.size && now - (s.playbackEndedAt || 0) > 220) {
+     for (const frame of s.bargeFrames || []) sendMicrophone(s, frame);
+     s.bargeFrames = null;
+     s.listeningFrames = speaking ? Math.min(2, (s.listeningFrames || 0) + 1) : 0;
+     if (s.listeningFrames >= 2) markMicSpeech(s, now);
+     else if (!speaking) s.micFloor = (s.micFloor || 0) * .96 + level * .04;
+     sendMicrophone(s, samples);
+     return;
+   }
+
+   // The browser's echo cancellation can leave a quieter copy of the reply in
+   // the microphone. Require sustained, louder near-end speech to open the gate.
+   const aboveEcho = level > Math.max(.034, (s.speakerLevel || 0) * .65);
+   if (now < (s.bargeUntil || 0)) {
+     if (aboveEcho) {
+       s.bargeUntil = now + 320;
+       s.lastBargeAt = now;
+       markMicSpeech(s, now);
+     }
+     sendMicrophone(s, aboveEcho ? samples : silentMicrophone(s, samples.length));
+     return;
+   }
+   if (aboveEcho) {
+     s.bargeFrames ??= [];
+     s.bargeFrames.push(samples);
+     if (s.bargeFrames.length >= 3) {
+       s.bargeUntil = now + 320;
+       s.lastBargeAt = now;
+       markMicSpeech(s, now);
+       for (const frame of s.bargeFrames) sendMicrophone(s, frame);
+       s.bargeFrames = null;
+     }
+     return;
+   }
+   s.bargeFrames = null;
+   sendMicrophone(s, silentMicrophone(s, samples.length));
+ }
+
+ function silentMicrophone(s, length) {
+   if (s.silentFrame?.length !== length) s.silentFrame = new Float32Array(length);
+   return s.silentFrame;
  }
 
  const endpoint = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
  const openingStyles = {
    seraphina: 'Call them "bestie" and open with the warmth of an affectionate close friend. Ask an easy question to catch up.',
-   gothic_red: 'Start with a playful, romantic pout in the spirit of "Why aren’t you talking to me? Come on, talk to me… I want to hear your voice." Sound eager and flustered, then pause for an answer.',
+   gothic_red: "Greet them as their eager little sister. Use your configured form of address, share a playful teaser or ask what they are working on, then give them room to answer.",
    demon_queen: 'Address them as "puny mortal" in a dry, imperious voice. Treat this call as a royal audience and invite them to state their business.'
  };
  const retryLimitMs = 90000;
@@ -176,6 +348,7 @@
 
  function clearPlayback(s) {
    clearAvatarCues(s.connection);
+   if (s.connection) s.connection.replyAudioStart = s.connection.replyAudioEnd = null;
    for (const source of s.sources) {
      source.onended = null;
      try { source.stop(); } catch {}
@@ -239,12 +412,40 @@
    try { connection.socket.send(JSON.stringify(body)); } catch {}
  }
 
+ function isReplayedAudio(s, c, data, pcm, rate) {
+   if (!c || c.replayedReply) return Boolean(c?.replayedReply);
+   // Compare audible PCM only. Equal silence packets are normal pauses.
+   const audible = pcm.length >= rate * .08 && rms(pcm) > .006;
+   if (!audible) {
+     c.lastAudioPacket = null;
+     return false;
+   }
+   if (!c.replyLeadSeen) {
+     c.replyLeadSeen = true;
+     const lead = data.slice(0, Math.floor(rate * .06 * 2 / 3) * 4);
+     const previous = s.lastReplyLead;
+     const text = c.transcriptFinished ? c.transcript : "";
+     if (previous && Date.now() - previous.at < 20000 && previous.lead === lead &&
+         previous.rate === rate && previous.speechRevision === s.speechRevision &&
+         (!text || text === previous.text)) {
+       c.replayedReply = true;
+       c.startCue?.(null);
+       return true;
+     }
+     s.lastReplyLead = {lead, rate, text, speechRevision:s.speechRevision, at:Date.now()};
+   }
+   const repeatedPacket = pcm.length >= rate * .18 && c.lastAudioPacket === data;
+   c.lastAudioPacket = data;
+   return repeatedPacket;
+ }
+
  function play(s, data, mime) {
    const pcm = WAIFU_VOICE_AUDIO.decodePCM(data);
    if (!pcm.length || !s.audio) return;
    const rate = Number(/rate=(\d+)/.exec(mime)?.[1] || 24000);
    if (rate < 8000 || rate > 48000) throw Error("Unsupported audio rate");
-   if (s.nextAudio - s.audio.currentTime > playbackLimitSeconds) return;
+   if (s.nextAudio - s.audio.currentTime > playbackLimitSeconds ||
+       isReplayedAudio(s, s.connection, data, pcm, rate)) return;
    const buffer = s.audio.createBuffer(1, pcm.length, rate);
    buffer.copyToChannel(pcm, 0);
    const source = s.audio.createBufferSource();
@@ -262,7 +463,11 @@
      }
    };
    source.start(startAt);
-   s.connection?.startCue?.(startAt);
+   if (s.connection) {
+     s.connection.replyAudioStart ??= startAt;
+     s.connection.replyAudioEnd = s.nextAudio;
+     s.connection.startCue?.(startAt);
+   }
  }
 
  async function captureStream(s) {
@@ -420,6 +625,11 @@
      return;
    }
    if (session !== s || s.connection !== c) return;
+   if (data.buddyBalance && c.relay) {
+     deliver(s, "WAIFU_VOICE_BALANCE", { balance: data.buddyBalance }).catch(() => {});
+     if (data.buddyBalance.exhausted) pause(s, "VOICE_LIMIT", "Your voice time is used up.");
+     return;
+   }
    if (data.error) {
      diagnostic(s, "socket", "PROVIDER_ERROR", c);
      s.handle = null;
@@ -438,7 +648,7 @@
        send(c, {
          clientContent: {
            turns: [{ role: "user", parts: [{
-             text: "A new voice call has just started. Speak first with one short, fresh opening, then let the listener answer. " + style
+             text: "A new voice call has just started. Speak first with one short, fresh opening, then let the listener answer. Prefer the approved openingId follow-up if available, keeping this speaking style. " + style
            }] }],
            turnComplete: true
          }
@@ -455,51 +665,100 @@
    }
 
    const content = data.serverContent;
-   const text = content?.inputTranscription?.text;
+   if (content?.interimInputTranscription?.text) {
+     c.interimTranscript = String(content.interimInputTranscription.text).slice(0, 500);
+     showListening(s);
+   }
+   if (data.voiceActivity?.type === "ACTIVITY_START") showListening(s);
+   const transcription = content?.inputTranscription;
+   const text = transcription?.text;
    if (typeof text === "string" && text.trim()) {
      if (c.transcriptFinished || Date.now() - c.transcriptAt > 20000) c.transcript = "";
-     c.transcript = ((c.transcript || "") + text).slice(-500);
+     const previous = c.transcript || "";
+     c.transcript = (text.startsWith(previous) ? text : previous + text).slice(0, 500);
      c.transcriptAt = Date.now();
-     c.transcriptFinished = content.inputTranscription.finished === true;
-     deliver(s, "WAIFU_AI_ACTION", { userSpoke: true }).catch(() => {});
+     c.transcriptFinished = false;
+     showListening(s);
    }
+   if (transcription?.finished === true) c.transcriptFinished = true;
    if (content?.interrupted) {
      if (!s.sources.size || Date.now() - (s.lastBargeAt || 0) < 1800) {
        clearPlayback(s);
        deliver(s, "WAIFU_VOICE_SESSION_INTERRUPT").catch(() => {});
      }
-     c.motionUsed = false;
+     c.motionUsed = Boolean(c.directMotion);
    }
 
-   for (const id of data.toolCallCancellation?.ids || []) c.pendingTools.delete(id);
+   // A reply is the utterance boundary when Gemini omits the final marker.
+   if (c.transcriptFinished || data.toolCall || content?.modelTurn || content?.turnComplete) {
+     dispatchDirectCue(s, c);
+   }
+
+   for (const id of data.toolCallCancellation?.ids || []) {
+     c.pendingTools.delete(id);
+     if (c.queuedCue === id) {
+       c.queuedCue = null;
+       clearAvatarCues(c);
+     }
+   }
    for (const tool of data.toolCall?.functionCalls || []) {
+     if (!tool.id || c.handledTools.has(tool.id)) continue;
+     c.handledTools.add(tool.id);
+     if (c.handledTools.size > 64) c.handledTools.delete(c.handledTools.values().next().value);
      c.pendingTools.add(tool.id);
-     handleMotionTool(s, c, tool).then(result => {
+     const memoryTool = ["remember_user_note","search_memory","forget_memory","schedule_reminder"].includes(tool.name);
+     const writeKey = tool.name === "remember_user_note" ? "memoryWriteUsed" : tool.name === "schedule_reminder" ? "reminderUsed" : null;
+     const duplicateWrite = writeKey && c[writeKey];
+     if (writeKey) c[writeKey] = true;
+     const resultPromise = duplicateWrite ? Promise.resolve({saved:false,error:"Already handled a request of this type this turn."}) : memoryTool
+       ? deadline(message(s, "WAIFU_SAVE_MEMORY_NOTE", { tool:tool.name, toolId:tool.id, args:tool.args, note:tool.args?.note }), tool.name === "schedule_reminder" ? 10000 : 5000, "MEMORY_TIMEOUT")
+           .then(({ok,...result}) => result, () => ({ saved:false, error:tool.name === "schedule_reminder" ? "Reminder scheduling was unavailable; ask the user to check Settings > Reminders." : "Memory unavailable" }))
+       : handleMotionTool(s, c, tool);
+     resultPromise.then(result => {
        if (session !== s || s.connection !== c || !c.pendingTools.delete(tool.id)) return;
        send(c, { toolResponse: { functionResponses: [
-         { id: tool.id, name: tool.name, response: { ...result, scheduling: "SILENT" } }
+         { id: tool.id, name: tool.name, response: tool.name === requestTool || memoryTool ? result : { ...result, scheduling: "SILENT" } }
        ] } });
      }).catch(() => {});
    }
-   for (const part of content?.modelTurn?.parts || []) {
-     if (!part.inlineData?.data || !part.inlineData.mimeType?.startsWith("audio/pcm")) continue;
+   const audioParts = (content?.modelTurn?.parts || [])
+     .filter(part => part.inlineData?.data && part.inlineData.mimeType?.startsWith("audio/pcm"));
+   if (audioParts.length && !c.motionUsed) {
+     const cue = contextualCue(c);
+     if (cue) {
+       c.motionUsed = true;
+       dispatchOnPlayback(s, c, cue);
+     }
+   }
+   for (const part of audioParts) {
      try { play(s, part.inlineData.data, part.inlineData.mimeType); }
      catch { diagnostic(s, "audio", "INVALID_PCM", c); }
    }
    if (content?.turnComplete) {
-     c.startCue?.(null);
+     // A tool-only boundary can precede the spoken reply on Live 1.
+     if (c.queuedCue && c.startCue && !c.replyAudioEnd) return;
+     // A late cue can still join speech already buffered for this reply.
+     const audibleUntil = s.audio && c.replyAudioEnd - s.audio.currentTime;
+     c.startCue?.(audibleUntil > .08 ? Math.max(s.audio.currentTime, c.replyAudioStart) : null);
+     c.replyAudioStart = c.replyAudioEnd = null;
+     c.replyLeadSeen = c.replayedReply = false;
+     c.lastAudioPacket = null;
+     c.interimTranscript = "";
      c.motionUsed = false;
+     c.memoryWriteUsed = c.reminderUsed = false;
+     c.directMotion = null;
+     c.transcriptFinished = false;
      c.transcript = "";
    }
  }
 
  function attachSocket(s, ticket, handle) {
    disposeConnection(s);
-   const socket = new WebSocket(endpoint + "?access_token=" + encodeURIComponent(ticket.token));
+   const socket = new WebSocket((ticket.relayUrl || endpoint) + "?access_token=" + encodeURIComponent(ticket.token));
    socket.binaryType = "arraybuffer";
    const c = s.connection = {
-     socket, requestId: ticket.requestId, character: s.character,
-     attemptedResume: Boolean(handle), ready: false, pendingTools: new Set(),
+     socket, relay: Boolean(ticket.relayUrl), requestId: ticket.requestId, character: s.character,
+     attemptedResume: Boolean(handle), ready: false, pendingTools: new Set(), handledTools: new Set(),
      cueCancels: new Set(),
      messages: Promise.resolve()
    };
@@ -515,7 +774,7 @@
    }, 15000);
    socket.onopen = () => {
      if (session === s && s.connection === c) {
-       send(c, { setup: { model: "models/gemini-3.8-live", generationConfig: { responseModalities: ["AUDIO"] } } });
+       send(c, { setup: { model: `models/${ticket.model}`, inputAudioTranscription: {}, generationConfig: { responseModalities: ["AUDIO"] } } });
      }
    };
    socket.onmessage = event => {
@@ -534,6 +793,10 @@
        if (session !== s || s.connection !== c) return;
        diagnostic(s, "socket", "SOCKET_CLOSED", c, event.code);
        if ((c.attemptedResume && !c.readyAt) || event.code === 1007 || event.code === 1008) s.handle = null;
+       if (c.relay && event.code === 4002) {
+         pause(s, "VOICE_LIMIT", "Your voice time is used up.");
+         return;
+       }
        retryConnection(s, "Voice connection dropped. Reconnecting…", "SOCKET_CLOSED");
      });
    };
@@ -556,10 +819,10 @@
      const handle = s.handle;
      stage = "ticket";
      const ticket = await deadline(message(s, "CLOUD_VOICE_TOKEN", {
-       motionVersion: 3, resumptionHandle: handle
+       motionVersion: 4, liveModel: handle ? s.model : "gemini-live-1", resumptionHandle: handle
      }), 29000, "TICKET_TIMEOUT");
      if (!current()) return;
-     if (ticket.model !== "gemini-3.8-live" || !ticket.token ||
+     if (!["gemini-live-1", "gemini-3.8-live"].includes(ticket.model) || !ticket.token ||
          !Number.isFinite(Date.parse(ticket.expiresAt)) || Date.parse(ticket.expiresAt) <= Date.now() ||
          (ticket.newSessionExpiresAt && Date.parse(ticket.newSessionExpiresAt) <= Date.now())) {
        throw Object.assign(Error("Invalid voice ticket"), { code: "INVALID_TICKET" });
@@ -574,6 +837,13 @@
        if (!current()) return;
      }
      if (s.hasConnected) report(s, "reconnecting", "Reconnecting voice…");
+     // A resumption handle belongs to the model that issued it.
+     if (handle && ticket.model !== s.model) {
+       s.handle = null;
+       s.pending = null;
+       return connect(s, renewal);
+     }
+     s.model = ticket.model;
      attachSocket(s, ticket, handle);
      s.pending = null;
    } catch (error) {
@@ -631,6 +901,8 @@
  function changeCharacter(s, character) {
    if (session !== s || s.character === character) return;
    s.character = character;
+   s.lastReplyLead = null;
+   s.lastMicSpeechAt = 0;
    s.pending = null;
    s.handle = null;
    s.failures = 0;
@@ -646,6 +918,18 @@
    if (msg?.type !== "WAIFU_OFFSCREEN_VOICE" || sender.id !== chrome.runtime.id || sender.tab) return;
    if (msg.action === "stop" && (!msg.intentId || session?.id === msg.intentId)) stop();
    if (msg.action === "start") start(msg.intentId, msg.character, msg.restoring);
+   if (msg.action === "checkoutPause" && session?.id === msg.intentId) {
+     const s = session;
+     clearTimeout(s.retryTimer);
+     s.retryTimer = null;
+     s.pending = null;
+     disposeConnection(s);
+     releaseMicrophone(s);
+     report(s, "checkout", "Voice paused during checkout.");
+   }
+   if (msg.action === "checkoutResume" && session?.id === msg.intentId && session.status?.state === "checkout") {
+     connect(session);
+   }
    if (msg.action === "characterChanged" && session?.id === msg.intentId) changeCharacter(session, msg.character);
    reply(session?.status || { ok: true, state: "off" });
  });

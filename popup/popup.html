@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Seraphina — Anime Waifu Companion</title>
+  <title>Anime Buddy</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 
@@ -15,6 +15,7 @@
         <img id="preview-image" src="../assets/previews/seraphina-dashboard.png" alt="Seraphina" width="72" height="94" /><canvas id="preview-canvas" hidden></canvas>
       </div>
       <div class="hero-info">
+        <p class="app-name"><img src="../assets/icons/icon48.png" width="22" height="22" style="vertical-align:middle" alt=""> Anime Buddy</p>
         <div class="hero-top">
           <input id="char-name-input" class="name-input" type="text" maxlength="24" aria-label="Companion Name" />
           <label class="switch" title="Show/Hide Companion">
@@ -75,7 +76,7 @@
           <button class="model-card" data-model="gothic_red" type="button">
             <img class="character-thumb" src="../assets/sprites/crimson/idle.png" alt="" />
             <span class="model-name">Crimson</span>
-            <span class="model-tag">Cherry black · Burgundy</span>
+            <span class="model-tag">Eager little sister</span>
           </button>
           <button class="model-card" data-model="demon_queen" type="button">
             <img class="character-thumb" src="../assets/sprites/demon-queen/idle.png" alt="" />
@@ -87,6 +88,10 @@
             <span class="model-name" id="custom-card-title">Custom</span>
             <span class="model-tag" id="custom-card-desc">Load .VRM</span>
           </button>
+        </div>
+        <div id="crimson-address-control" class="control-group control-row" hidden>
+          <label for="crimson-address-input">Crimson calls you</label>
+          <input id="crimson-address-input" type="text" maxlength="24" placeholder="Big Brother" />
         </div>
         <input id="vrm-file-input" type="file" accept=".vrm,.glb" hidden />
         <div id="custom-active-bar" class="custom-bar" hidden>
@@ -120,7 +125,7 @@
           <input id="range-opacity" type="range" min="40" max="100" step="5" />
         </div>
 
-          <label class="toggle-item"><div class="toggle-info"><span class="toggle-title">Animation</span><span class="toggle-desc">Turn off for a still companion</span></div><input id="toggle-motion" type="checkbox" /></label>
+          <label class="toggle-item"><div class="toggle-info"><span class="toggle-title">Idle animation</span><span class="toggle-desc">Voice reactions still play during calls</span></div><input id="toggle-motion" type="checkbox" /></label>
           <div id="physics-controls" hidden>
             <label class="toggle-item"><div class="toggle-info"><span class="toggle-title">3D body physics</span><span class="toggle-desc">Body, hair, clothing and accessory follow-through</span></div><input id="toggle-physics" type="checkbox" /></label>
             <div class="control-group"><div class="control-row"><label for="range-physics">Motion intensity</label><span id="val-physics" class="val-pill">90%</span></div><input id="range-physics" type="range" min="0" max="100" step="5" /></div>
@@ -179,6 +184,18 @@
             <div class="hero-actions"><button data-cloud-action="PUSH" type="button">Save settings</button><button data-cloud-action="PULL" type="button">Load settings</button><button data-cloud-action="SIGN_OUT" type="button">Sign out</button></div>
             <p>Talk naturally with your companion using Gemini 3.8 Live.</p>
             <button data-cloud-action="CLEAR_HISTORY" type="button">Delete my chat history</button>
+            <fieldset id="cloud-memory">
+              <legend>Conversation memory</legend>
+              <label><input id="memory-enabled" type="checkbox" disabled /> Remember my notes in voice calls</label>
+              <p>Shared across companions. Save only details you want them to remember. Turning memory off deletes the saved notes and recap.</p>
+              <label for="memory-notes">Notes (up to 12, one per line)</label>
+              <textarea id="memory-notes" rows="5" maxlength="1931" disabled></textarea>
+              <label for="memory-recap">Optional recap (expires after 7 days)</label>
+              <textarea id="memory-recap" rows="3" maxlength="320" disabled></textarea>
+              <button id="memory-save" type="button" disabled>Save memory</button>
+              <button id="memory-clear" type="button" disabled>Clear memory</button>
+              <p id="memory-status" role="status"></p>
+            </fieldset>
           </div>
         </details>
       </section>

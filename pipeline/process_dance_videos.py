@@ -33,28 +33,33 @@ def cutout(rgb):
  rgba=np.dstack((a,alpha*255)).astype('uint8');rgba[alpha==0,:3]=0
  return Image.fromarray(rgba)
 
-def build(folder,character):
+def build(folder,character,output_root=ROOT,scratch_root=ROOT/'work/dance-frames',resolution_scale=1):
  source=folder/NAMES[character];reader=iio.get_reader(str(source),'ffmpeg');meta=reader.get_meta_data();fps=round(meta['fps']);count=round(meta['duration']*fps)
- dest=ROOT/'assets/animations'/character;dest.mkdir(parents=True,exist_ok=True)
- scratch=ROOT/'work/dance-frames'/character;scratch.mkdir(parents=True,exist_ok=True)
+ dest=output_root/'assets/animations'/character;dest.mkdir(parents=True,exist_ok=True)
+ scratch=scratch_root/character;scratch.mkdir(parents=True,exist_ok=True)
  union=None
  for i in range(count):
   frame=cutout(reader.get_data(i));bbox=frame.getbbox()
   if bbox:union=bbox if union is None else (min(union[0],bbox[0]),min(union[1],bbox[1]),max(union[2],bbox[2]),max(union[3],bbox[3]))
-  frame.save(scratch/f'{i:03}.png')
- reader.close();w,h=320,420;scale=min((w-24)/(union[2]-union[0]),(h-24)/(union[3]-union[1]));rw=round((union[2]-union[0])*scale);rh=round((union[3]-union[1])*scale)
+  frame.save(scratch/f'{i:03}.png',compress_level=1)
+ reader.close();w,h=320*resolution_scale,420*resolution_scale
+ margin=24*resolution_scale;floor=8*resolution_scale
+ scale=min((w-margin)/(union[2]-union[0]),(h-margin)/(union[3]-union[1]));rw=round((union[2]-union[0])*scale);rh=round((union[3]-union[1])*scale)
+ columns,slots=(3,6) if resolution_scale==2 else (6,24)
  pages=[]
- for page in range(math.ceil(count/24)):
-  atlas=Image.new('RGBA',(1920,1680))
-  for slot in range(24):
-   index=page*24+slot
+ for page in range(math.ceil(count/slots)):
+  atlas=Image.new('RGBA',(columns*w,math.ceil(slots/columns)*h))
+  for slot in range(slots):
+   index=page*slots+slot
    if index>=count:break
    image=Image.open(scratch/f'{index:03}.png').crop(union).resize((rw,rh),Image.Resampling.LANCZOS)
-   cell=Image.new('RGBA',(w,h));cell.alpha_composite(image,((w-rw)//2,h-8-rh));atlas.alpha_composite(cell,((slot%6)*w,(slot//6)*h))
-  name=f'dance-{page:02}.webp';atlas.save(dest/name,'WEBP',quality=88,method=6,alpha_quality=100);pages.append(f'assets/animations/{character}/{name}')
- result={'id':'dance-primary','fps':fps,'frameCount':count,'duration':count/fps,'width':w,'height':h,'columns':6,'framesPerPage':24,'pages':pages,'source':source.name,'anchor':[.5,1]}
+   cell=Image.new('RGBA',(w,h));cell.alpha_composite(image,((w-rw)//2,h-floor-rh));atlas.alpha_composite(cell,((slot%columns)*w,(slot//columns)*h))
+  name=f'dance-{page:02}.webp'
+  options={'lossless':True,'quality':0,'method':0} if resolution_scale==2 else {'quality':88,'method':6,'alpha_quality':100}
+  atlas.save(dest/name,'WEBP',**options);pages.append(f'assets/animations/{character}/{name}')
+ result={'id':'dance-primary','fps':fps,'frameCount':count,'duration':count/fps,'width':w,'height':h,'columns':columns,'framesPerPage':slots,'pages':pages,'source':source.name,'anchor':[.5,1]}
  (dest/'dance.json').write_text(json.dumps(result,indent=2)+'\n')
- print(character,count,union,'bytes',sum((ROOT/path).stat().st_size for path in pages),flush=True)
+ print(character,count,union,'bytes',sum((output_root/path).stat().st_size for path in pages),flush=True)
 if __name__=='__main__':
  parser=argparse.ArgumentParser();parser.add_argument('folder',type=Path);args=parser.parse_args()
  for character in NAMES:build(args.folder,character)

@@ -11,6 +11,7 @@
     MOTION_IDS,
     DEFAULT_MOTION_QUOTES,
     normalizeMotionQuotes,
+    normalizeCrimsonAddress,
     classifyDomain,
     getTimePeriodCategory
   } = window.WAIFU_SHARED;
@@ -68,6 +69,13 @@
     activeVoiceExpressionTimer = null;
     activeVoiceActionTimer = null;
     const hadAction = Boolean(activeVoiceAction);
+    if (['dance', 'garden', 'walk'].includes(activeVoiceAction?.id)) {
+      stopStroll();
+      cancelDance();
+      if (animator) animator.behavior = null;
+      clearTimeout(temporaryPoseTimer);
+      temporaryPose = null;
+    }
     activeVoiceAction = null;
     if (animator) {
       if (typeof animator.cancelVoiceAction === "function") {
@@ -117,6 +125,7 @@
     if (!snapshot?.ok || snapshot.revision < voiceSnapshot.revision) return;
     const changed = snapshot.intentId !== voiceSnapshot.intentId || snapshot.character !== voiceSnapshot.character;
     const wasListening = voiceActionController.voiceSessionActive && !changed;
+    const enteringCall = snapshot.state === "on" && (changed || voiceSnapshot.state !== "on");
     voiceSnapshot = snapshot;
     if (changed) {
       cancelActiveVoiceAction();
@@ -128,6 +137,7 @@
       snapshot.state === "on" || (snapshot.state === "reconnecting" && wasListening),
       snapshot.character || settings.activeModel, activeRenderMode
     );
+    if (enteringCall) animator?.showVoiceListening?.();
   }
   let animator = null;
   let activeRenderMode = "3d";
@@ -433,7 +443,7 @@
 
   // GPU sub-pixel translate3d glide shared by autonomous stroll & notification walks (zero per-frame layout reflow)
   function runSmoothStroll(deltaR, durationMs, options = {}) {
-    if (voiceControlsMotion) {
+    if (voiceControlsMotion && !options.voiceRequested) {
       options.onInterrupt?.();
       return false;
     }
@@ -641,7 +651,9 @@
       if(paused||busy)routine.defer(now);
       else if(mood==='pout'){
         activityLoading=true;
-        Promise.resolve(performBehavior(settings.activeModel === 'demon_queen' ? 'glare' : 'pout')).finally(()=>{activityLoading=false;});
+        const reaction = settings.activeModel === 'demon_queen' ? 'glare' :
+          settings.activeModel === 'gothic_red' ? 'rest' : 'pout';
+        Promise.resolve(performBehavior(reaction)).finally(()=>{activityLoading=false;});
       }else if(now>=routine.nextAt){
         const action=routine.pick(now,settings.autoStroll&&!isHovered,settings.activeModel);
         routine.defer(now);
@@ -666,12 +678,24 @@
       rest:["The court is adjourned, puny mortal."]
     },
     seraphina:{garden:["A little patience, a little sunshine. Rather like you.","I'm tending my little garden. You keep doing your thing."],dance:["A little intermission. You may admire quietly.","Careful, I might catch you watching."],pout:["Oh, now I'm part of the scenery? How charming."],rest:["I'll enjoy a little quiet time."],sidestep:["Oh, now you noticed?"],showPlant:["Look what I've been growing."],greet:["There you are. I was perfectly entertained, of course.","You have my attention. Use it wisely."]},
-    gothic_red:{garden:["This little plant is getting the royal treatment!","Grow, little one! I'll supervise."],dance:["Hey! You're missing my best moves!","Look at me! I practiced this one!"],pout:["Hmph. I'm being dramatically unbothered."],rest:["Fine, little break. I'll entertain myself."],sidestep:["Hmph! Give me a second…"],showPlant:["Look! My plant! Isn't it doing great?"],greet:["There you are! What shall we do?","Aha! You noticed me!"]}
+    gothic_red: {
+      dance: ["{address}, I finally got this step right!", "I practiced this one! Want to see?"],
+      rest: ["I'll take a little break. I've got a story for later, {address}.", "Go finish your thing. I'll save the good part for later."],
+      showPlant: ["Look, {address}! I grew this myself!", "It's growing! I think we make a pretty good team."],
+      greet: ["{address}! Guess what? Got a minute?", "Oh, hey, {address}! What are we working on today?"]
+    }
   };
-  async function performBehavior(id, manual=false) {
-    if(voiceControlsMotion)return;
-    if(!animator || document.hidden || settings.interactionFrequency==='quiet' || (!manual && timer?.status==='running')) return;
-    if(manual){animator.setMicroMotion(true);animator.setPaused(false);}
+  function pickPersonalityLine(character, action) {
+    const lines = personalityLines[character]?.[action];
+    if (!lines?.length) return null;
+    const line = lines[Math.floor(Math.random() * lines.length)];
+    return line.replace("{address}", () => normalizeCrimsonAddress(settings.crimsonAddress) || "Big Brother");
+  }
+
+  async function performBehavior(id, manual=false, voiceRequested=false) {
+    if(voiceControlsMotion && !voiceRequested)return false;
+    if(!animator || document.hidden || (!voiceRequested && settings.interactionFrequency==='quiet') || (!manual && timer?.status==='running')) return false;
+    if(manual && !voiceRequested){animator.setMicroMotion(true);animator.setPaused(false);}
 
     const request=++behaviorRequest,instance=animator;
     const demon = settings.activeModel === 'demon_queen';
@@ -681,10 +705,16 @@
           settings.interactionFrequency === 'quiet' || timer?.status === 'running') return;
     }
     let danceDuration=0;
+    if (voiceRequested && id === 'garden' && !instance.sprites.has('garden')) {
+      try {
+        if (!await instance.loadSpriteDirect('garden')) return false;
+      } catch { return false; }
+      if (request !== behaviorRequest || instance !== animator || document.hidden || isDragging) return false;
+    }
     if(id==='dance'){
       try{danceDuration=await instance.prepareDance();}
-      catch(error){console.warn('Dance unavailable',error);if(instance===animator && request===behaviorRequest)showBubble('My dance is still loading. Try again in a moment.',3200);return;}
-      if(request!==behaviorRequest||instance!==animator||document.hidden||isDragging||(!manual&&(settings.interactionFrequency==='quiet'||timer?.status==='running')))return;
+      catch(error){console.warn('Dance unavailable',error);if(instance===animator && request===behaviorRequest)showBubble('My dance is still loading. Try again in a moment.',3200);return false;}
+      if(request!==behaviorRequest||instance!==animator||document.hidden||isDragging||(!manual&&(settings.interactionFrequency==='quiet'||timer?.status==='running')))return false;
       stopStroll();
     }
     const crimson=settings.activeModel==='gothic_red'||settings.activeModel==='crimson';
@@ -692,20 +722,22 @@
     const duration={garden:16000,dance:11000,pout:8500,rest:16000,sidestep:6000,showPlant:6500,greet:3200,relax:6500,staffStamp:1650,wingFlare:2100,glare:1800}[id]||6000;
     const actualDuration=id==='dance'?danceDuration*1000:duration;
     const pose=id==='greet'||id==='glare'?'wave':id==='rest'?'tea':id==='pout'&&!is3D?'think':'idle';
-    const lines=personalityLines[demon?'demon_queen':crimson?'gothic_red':'seraphina'][id];
+    const character = demon ? "demon_queen" : crimson ? "gothic_red" : "seraphina";
     const canChat=manual||(!isUserTypingNow()&&performance.now()-lastBehaviorBubble>30000);
-    const quote=lines&&canChat&&id!=='garden'?lines[Math.floor(Math.random()*lines.length)]:null;
+    const quote = !voiceRequested && canChat && id !== "garden" ? pickPersonalityLine(character, id) : null;
     if(quote)lastBehaviorBubble=performance.now();
-    triggerTemporaryPose(pose,actualDuration,quote);
+    if (voiceRequested) animator.setPose(pose, false);
+    else triggerTemporaryPose(pose,actualDuration,quote);
     const start = performance.now();
-    animator.behavior={id,start,until:start+actualDuration,crimson,manual};
+    animator.behavior={id,start,until:start+actualDuration,crimson,manual,voiceRequested};
     if(behaviorPropTimer)clearTimeout(behaviorPropTimer);
     gardenSequence?.stop();
     if(id==='garden'&&gardenSequence){
       gardenSequence.start(()=>{
         if(request!==behaviorRequest||instance!==animator||animator.behavior?.id!=='garden'||performance.now()>=animator.behavior.until||settings.interactionFrequency==='quiet'||document.hidden)return;
         animator.setPointerLook?.(0,0,0,0);
-        showBubble(demon?"The garden obeys, puny mortal.":crimson?"Look! I grew this! Pretty impressive, right?":"A little care goes a long way. Look what we grew.",3500);
+        showBubble(demon ? "The garden obeys, puny mortal." : crimson ? pickPersonalityLine(character, "showPlant") :
+          "A little care goes a long way. Look what we grew.", 3500);
       });
     }
     behaviorPropTimer=setTimeout(()=>{
@@ -717,6 +749,7 @@
       const candidate=clampPosition(right+65,settings.position?.bottom??18,settings.sizePx,false);
       runSmoothStroll(Math.abs(candidate.right-right)>20?candidate.right-right:-55,850,{onComplete:()=>{if(animator)animator.setPose('idle',false);}});
     }
+    return actualDuration;
   }
 
   let toolbarOpenTimer = null;
@@ -1217,11 +1250,12 @@
         createShadowUI();
         return;
       }
-      if (settings.greetOnLoad && settings.interactionFrequency!=="quiet" && settings.poseMode === "auto" && !isFullscreenBlocked() && (!timer || timer.status !== "running")) {
+      if (!voiceControlsMotion && settings.greetOnLoad && settings.interactionFrequency!=="quiet" && settings.poseMode === "auto" && !isFullscreenBlocked() && (!timer || timer.status !== "running")) {
         const greetCat = settings.smartRoles !== false && Math.random() < 0.65
           ? getTimePeriodCategory()
           : "greeting";
-        triggerTemporaryPose("wave", 3200, pickQuote(greetCat));
+        const greeting = settings.activeModel === "gothic_red" ? pickPersonalityLine("gothic_red", "greet") : pickQuote(greetCat);
+        triggerTemporaryPose("wave", 3200, greeting);
       } else {
         syncPose();
       }
@@ -1230,6 +1264,7 @@
       loadingImage.remove();
       canvasEl.style.visibility = "";
       hostEl.dataset.state = "ready";
+      if (voiceSnapshot.state === "on") animator.showVoiceListening?.();
       routine.nextAt=performance.now()+3000;
       animator.start();
       scheduleAutoBehavior(true);
@@ -1538,6 +1573,10 @@
     lastPageActivity=Date.now();
     if (document.hidden) {
       cancelDance();
+      if (voiceControlsMotion) {
+        cancelActiveVoiceAction();
+        animator?.setMouthOpen?.(0);
+      }
       hiddenAt = Date.now();
       stopStroll();
     } else if (hiddenAt > 0) {
@@ -1885,10 +1924,17 @@
       cancelActiveVoiceAction();
       animator?.setMouthOpen?.(0);
       sendResponse?.({ ok: true });
-    } else if (msg.type === "WAIFU_AI_ACTION" && hostEl && animator) {
-      if (sender.id !== chrome.runtime.id || msg.intentId !== voiceSnapshot.intentId) return;
-      if (!voiceActionController.voiceSessionActive) {
-        sendResponse?.({ ok: false, error: "Action rejected: Voice session is not active" });
+    } else if (msg.type === "WAIFU_AI_ACTION") {
+      if (sender.id !== chrome.runtime.id) return;
+      if (msg.voiceSnapshot && msg.voiceSnapshot.intentId === msg.intentId &&
+          msg.voiceSnapshot.character === msg.character &&
+          msg.voiceSnapshot.revision > voiceSnapshot.revision) applyVoiceStatus(msg.voiceSnapshot);
+      if (document.hidden || isFullscreenBlocked() || settings.enabled === false || isDomainHidden(settings.hiddenDomains)) {
+        sendResponse?.({ ok: false, code: "AVATAR_HIDDEN", error: "The companion is hidden on this tab." });
+        return;
+      }
+      if (!hostEl || !animator || !voiceActionController.voiceSessionActive || msg.intentId !== voiceSnapshot.intentId) {
+        sendResponse?.({ ok: false, code: "AVATAR_LOADING", error: "The companion is getting ready." });
         return;
       }
       if (msg.character && msg.character !== settings.activeModel) {
@@ -1897,6 +1943,9 @@
       }
       if (activeVoiceAction?.cancelOnUserSpeech && msg.userSpoke) {
         cancelActiveVoiceAction();
+      }
+      if (msg.listening && !document.hidden && !isFullscreenBlocked()) {
+        animator.showVoiceListening?.();
       }
       if (msg.action === "stop" || msg.stop) {
         cancelActiveVoiceAction();
@@ -1919,8 +1968,45 @@
 
 
 
+        if (hostEl.dataset.state !== "ready" ||
+            (activeRenderMode === "2d" && !animator.sprites.has("idle"))) {
+          sendResponse?.({ ok: false, code: "AVATAR_LOADING", error: "The companion is getting ready." });
+          return;
+        }
+        cancelActiveVoiceAction();
+        if (val.action && ['dance', 'garden', 'walk'].includes(val.action.id)) {
+          stopStroll();
+          cancelDance();
+          animator.behavior = null;
+          activeVoiceAction = val.action;
+          const finish = duration => {
+            if (activeVoiceAction !== val.action) {
+              sendResponse?.({ok:false, error:'Movement cancelled'});
+              return;
+            }
+            if (!duration) {
+              cancelActiveVoiceAction();
+              sendResponse?.({ok:false, error:'Movement is unavailable or still loading'});
+              return;
+            }
+            activeVoiceActionTimer = setTimeout(cancelActiveVoiceAction, duration + 150);
+            sendResponse?.({ok:true});
+          };
+          if (val.action.id === 'walk') {
+            const position = settings.position || {right:24,bottom:18};
+            const target = window.WAIFU_SHARED.wanderDestination(position, window.innerWidth, window.innerHeight, displaySize());
+            const distance = Math.hypot(target.right-position.right, target.bottom-position.bottom);
+            const duration = Math.max(1200, distance/(displaySize()*.48)*1000);
+            finish(runSmoothStroll(target.right-position.right, duration, {
+              voiceRequested:true, deltaBottom:target.bottom-position.bottom
+            }) ? duration : 0);
+          } else {
+            performBehavior(val.action.id, true, true).then(finish, () => finish(0));
+          }
+          return true;
+        }
         if (val.action && val.action.kind !== "expression") {
-          if (!settings.microMotion) {
+          if (activeRenderMode !== "2d" && !settings.microMotion) {
             sendResponse?.({ ok: false, error: "Character animation is disabled" });
             return;
           }
@@ -1930,7 +2016,6 @@
           gardenSequence?.stop();
           clearTimeout(behaviorPropTimer);
           if (behaviorProp) behaviorProp.hidden = true;
-          voiceActionController.recordTrigger(val.action.id);
           activeVoiceAction = val.action;
           if (typeof animator.playVoiceAction === "function") {
             const played = animator.playVoiceAction(val.action.id, {
@@ -1948,6 +2033,7 @@
             const fallbackPose = val.action.id === "wave" ? "wave" : ["fold_arms", "turn_away", "look_back", "point", "present"].includes(val.action.id) ? "think" : "celebrate";
             triggerTemporaryPose(fallbackPose, val.action.duration * 1000);
           }
+          voiceActionController.recordTrigger(val.action.id);
           clearTimeout(activeVoiceActionTimer);
           activeVoiceActionTimer = setTimeout(() => {
             if (activeVoiceAction === val.action) {
@@ -1956,6 +2042,7 @@
           }, Math.max(val.action.duration * 1000, (animator.voiceAction?.until || 0) - performance.now() + 450));
         }
         if (val.expression && typeof animator.setExpression === "function") {
+          if (!val.action || val.action.kind === "expression") animator.setPose("idle", false);
           animator.setExpression(val.expression.id, val.expression.intensity);
           clearTimeout(activeVoiceExpressionTimer);
           activeVoiceExpressionTimer = setTimeout(() => {

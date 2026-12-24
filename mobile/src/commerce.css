@@ -1,0 +1,70 @@
+.commerce-page .page-body { display:flex; flex-direction:column; }
+.commerce-page h1 { margin: 4px 0 0; }
+.commerce-stack { display:grid; }
+.commerce-card { background:#202027; border:1px solid #6d647e; border-radius:16px; display:flex; gap:10px; align-items:center; justify-content:space-between; text-align:left; min-width:0; }
+.commerce-card > div { flex:1; min-width:0; }
+.commerce-card strong, .commerce-card small { display:block; }
+.commerce-card small { color:#d6cfe0; margin-top:4px; }
+.commerce-plan { width:100%; }
+.commerce-pill, .commerce-badge { padding:7px 12px; border-radius:24px; background:var(--accent); color:#17121f; font-weight:650; white-space:nowrap; }
+.commerce-pill { min-height:40px; display:inline-flex; gap:4px; align-items:center; justify-content:center; }
+.commerce-pill.secondary { background:transparent; border:1px solid var(--accent); color:#eeeef4; }
+.commerce-badge { display:inline-block; font-size:11px; padding:4px 9px; margin-bottom:3px; }
+.commerce-tabs { display:flex; border:1px solid #817593; border-radius:24px; overflow:hidden; }
+.commerce-tabs button { flex:1; padding:10px 5px; border-radius:24px; }
+.commerce-tabs [aria-pressed=true] { background:var(--accent); color:#17121f; font-weight:650; }
+.commerce-character { overflow:hidden; }
+.commerce-character .commerce-art { flex:0 0 26%; align-self:stretch; min-height:100px; background-size:cover; background-position:center; position:relative; overflow:hidden; }
+.commerce-art img { position:absolute; top:4px; }
+.commerce-character > div:last-child { padding:10px 0; }
+.commerce-actions { display:flex; flex-wrap:wrap; align-items:center; }
+.commerce-actions .commerce-badge { background:#494353; color:#f0e9ff; }
+.commerce-upgrade { text-align:center; }
+.commerce-upgrade img { width:min(155px,42vw); }
+.commerce-checks { list-style:none; text-align:left; background:#202027; border:1px solid #6d647e; border-radius:16px; }
+.commerce-checks li { margin:8px 0; }
+.commerce-checks li::before { content:"✓"; color:var(--accent); margin-right:8px; }
+.commerce-bottom { margin-top:18px; }
+.call-buy-sheet { position:absolute; z-index:20; left:12px; right:12px; bottom:12px; padding:14px; background:#202027; border:1px solid #6d647e; border-radius:18px; }
+.call-buy-sheet { max-height: min(78dvh, 460px); overflow:auto; padding-bottom:calc(14px + env(safe-area-inset-bottom)); }
+.call-buy-sheet h2 { margin:0 0 10px; }
+.call-buy-sheet .commerce-card { padding:7px 12px; }
+.call-add-hours { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 10px; }
+.commerce-pill:disabled, .commerce-plan:disabled { opacity:.65; }
+
+.commerce-page .page-body {gap:16px;}
+.commerce-page h1 {font-size:27px;}
+.commerce-card {padding:18px 16px;min-height:86px;line-height:1.35;}
+.commerce-stack {gap:14px;}
+.commerce-plan {min-height:104px; background:linear-gradient(120deg,#2c2739,#201e29);}
+.commerce-plan > span:last-child {text-align:right;}
+.commerce-plan > span, .commerce-card b {min-width:0;overflow-wrap:anywhere;}
+.commerce-plan[aria-current=true] {opacity:1;border-color:var(--accent);}
+.commerce-plan[aria-current=true] small:last-child {color:#e5d7ff;}
+.commerce-plan strong {font-size:22px;}
+.commerce-card strong {line-height:1.25;}
+.commerce-card small {font-size:14px;}
+.commerce-plan b {font-size:17px;}
+.commerce-tabs button,.commerce-pill {min-height:44px;}
+.commerce-actions .commerce-pill {font-size:12px;padding-inline:10px;}
+.commerce-character {padding:0 12px 0 0;gap:14px;}
+.commerce-character > div:last-child {padding-block:14px;}
+.commerce-character .commerce-art {flex-basis:28%;}
+.commerce-art img {height:155%;width:100%;object-fit:cover;object-position:center top;}
+.commerce-actions {margin-top:9px;gap:9px;}
+.commerce-actions .commerce-badge {margin:0;font-size:12px;padding:7px 12px;}
+.commerce-card > svg {flex-shrink:0;color:var(--accent);}
+.commerce-upgrade img {margin-top:3dvh;}
+.commerce-checks {padding:12px 16px;}
+.commerce-checks li {line-height:1.5;margin-block:12px;}
+.balance-summary {padding:22px 18px;border-radius:18px;background:linear-gradient(125deg,#45395f,#2b243d);color:#e6dbfb;}
+.balance-summary h1 {margin-top:6px;font-size:32px;color:white;}
+.plan-detail {margin:-6px 0 6px;font-size:15px;line-height:1.5;}
+.commerce-page .small {font-size:14px;margin:0;}
+.call-buy-sheet .commerce-card {min-height:68px;}
+@media(max-width:359px) {
+  .commerce-card small {font-size:13px;}
+  .commerce-plan {padding:14px;}
+  .commerce-actions .commerce-pill {font-size:11px;padding-inline:7px;}
+  .commerce-character {gap:10px;padding-right:8px;}
+}

@@ -24,6 +24,8 @@ Gardening stays upright: the deep kneeling source clip is excluded because it do
 
 Each character keeps its 10-second, 24 FPS primary dance sequence derived from the supplied green-screen video, stored as ten transparent WebP atlases. Each page contains 24 cells of 320x420 pixels. Fixed scale and registration preserve body proportions. Largest-component masking, chroma keying and edge despill remove the surrounding green screen; original videos remain untouched.
 
+Android uses the same two videos at 640x840 per frame, packed six cells per atlas. The smaller page grid preserves the decoded memory budget and the same aspect ratio keeps the drawing size fixed. Regenerate the Android atlases with `python mobile/scripts/pack-dance-poses.py --videos "<source video directory>"`.
+
 Playback retains only the current and next atlas page (about 24.6 MiB decoded together). Dance pages load on demand; the first two must decode before the action clock starts. Closing/hiding, Calm, model changes, focus sessions and direct manipulation cancel playback. Entry/exit use a 250 ms blend. Video design differences remain visible. The 3D dance now uses different authored choreography.
 
 2D walking draws the four clean registered source poses with fixed aspect ratio, full opacity and rigid transforms. Screen translation updates at 60 Hz. There is no optical-flow warping or perspective deformation during locomotion. Additional drawn poses would be needed for finer leg articulation.

@@ -168,9 +168,20 @@ async function runCatalogTests() {
   const brain = new WAIFU_SHARED.CompanionBrain();
   for (let i = 0; i < 100; i++) {
     const act = routine.pick(i * 10000, true);
-    assert(!WAIFU_VOICE_ACTIONS.ALL_ACTIONS[act] || ['wave', 'dance'].includes(act), 'Voice action must not be in ActivityDirector pool');
+    assert(!WAIFU_VOICE_ACTIONS.ALL_ACTIONS[act] || ['wave', 'dance', 'garden', 'walk'].includes(act), 'Only existing shared activities can also be voice requests');
     const mood = brain.tick(i * 100000, false, 'playful');
-    assert(!WAIFU_VOICE_ACTIONS.ALL_ACTIONS[mood] || ['dance'].includes(mood), 'Voice action must not be in CompanionBrain pool');
+    assert(!WAIFU_VOICE_ACTIONS.ALL_ACTIONS[mood] || ['dance','garden','walk'].includes(mood), 'Only existing shared activities can also be brain activities');
+  }
+
+  for (const character of ['seraphina', 'gothic_red', 'demon_queen']) {
+    ctrl.setVoiceSessionActive(true, character, '2d');
+    for (const action of ['dance','garden','walk','bow','stretch','wave','nod','head_shake','fold_arms','turn_away','look_back','point','present','victory','heart_pose','ignore']) {
+      assert(ctrl.validate({action,provenance:'explicit'}).ok, `${character} accepts ${action}`);
+    }
+    for (const expression of Object.keys(WAIFU_VOICE_ACTIONS.EXPRESSIONS)) {
+      assert(ctrl.validate({expression,provenance:'explicit'}).ok, `${character} accepts ${expression}`);
+    }
+    assert.equal(ctrl.isActionSupported('wing_flare'), character === 'demon_queen');
   }
 
   console.log('Semantic controller and trigger rules verified successfully!');
@@ -346,17 +357,26 @@ async function run3DVoiceActionTests() {
 
 async function run2DVoiceActionTests() {
   console.log('Testing 2D sprite voice actions and facial overlays...');
+  const requestFrame = global.requestAnimationFrame;
+  const cancelFrame = global.cancelAnimationFrame;
+  global.requestAnimationFrame = () => 1;
+  global.cancelAnimationFrame = () => {};
+  let transform;
+  let cheeks;
   const canvas = {
     getContext: () => ({
-      save() {}, restore() {}, translate() {}, rotate() {}, scale() {},
+      save() {}, restore() {},
+      translate(x, y) { transform ??= { x, y }; },
+      rotate(angle) { if (transform && transform.angle === undefined) transform.angle = angle; },
+      scale() {},
       drawImage() {}, clearRect() {}, fill() {}, fillRect() {},
       beginPath() {}, closePath() {}, moveTo() {}, lineTo() {},
-      ellipse() {}, createRadialGradient: () => ({ addColorStop() {} })
+      ellipse() {}, createRadialGradient() { cheeks++; return { addColorStop() {} }; }
     }),
     style: {}
   };
 
-  for (const model of ['seraphina', 'gothic_red']) {
+  for (const model of ['seraphina', 'gothic_red', 'demon_queen']) {
     const animator = new WaifuMeshAnimator(canvas, { modelKey: model });
     assert.equal(typeof animator.setExpression, 'function');
     assert.equal(typeof animator.setMouthOpen, 'function');
@@ -389,8 +409,59 @@ async function run2DVoiceActionTests() {
     assert.equal(animator.mouthOpenWeight, 0);
     assert.equal(animator.speechMouthOpen, 0);
     assert.equal(animator.blushWeight, 0);
+
+    animator.resize(250);
+    animator.sprites.set('idle', {width:460,height:600});
+    animator.setMicroMotion(false);
+    assert.equal(animator.rafId, null, 'Idle animation is disabled outside a call');
+    animator.setConversationMode(true);
+    assert.notEqual(animator.rafId, null, 'Voice should start the draw loop even with idle animation off');
+    const start = performance.now();
+    transform = null;
+    animator.renderFrame(start);
+    assert(transform, 'Render an actual 2D idle frame');
+    const idleAnchor = transform.y;
+    const idleAngle = transform.angle;
+    animator.showVoiceListening();
+    transform = null;
+    animator.renderFrame(start + 100);
+    assert(Math.abs(transform.angle - idleAngle) > .008, `${model} visibly leans while listening`);
+    animator.setExpression('blush', .9);
+    cheeks = 0;
+    transform = null;
+    animator.renderFrame(start + 300);
+    assert.equal(cheeks, 2, `${model} draws blush on both cheeks`);
+    animator.playVoiceAction('jump', {duration:.92});
+    const jumpStart = animator.voiceAction.start;
+    transform = null;
+    animator.renderFrame(jumpStart + 450);
+    assert(transform.y < idleAnchor - 12, `${model} visibly lifts off the baseline`);
+    let beforeLanding = 0;
+    let landingPeak = 0;
+    for (let offset = 460; offset < 2200; offset += 1000 / 60) {
+      animator.renderFrame(jumpStart + offset);
+      const displacement = Math.abs(animator.chestOffset);
+      if (offset < 708) beforeLanding = displacement;
+      else landingPeak = Math.max(landingPeak, displacement);
+    }
+    assert(beforeLanding < .5, `${model} takeoff motion diminishes before landing`);
+    assert(landingPeak > (model === 'demon_queen' ? 3 : 5) &&
+      landingPeak <= (model === 'demon_queen' ? 6.5 : 9),
+      `${model} has visible, bounded chest follow-through on landing`);
+    assert.equal(animator.chestOffset, 0, 'The landing motion settles completely');
+    animator.reducedMotion = { matches:true };
+    animator.chestTap = true;
+    animator.renderFrame(jumpStart + 2217);
+    assert.equal(animator.chestOffset, 0, 'Reduced motion leaves the garment still');
+    animator.cancelVoiceAction();
+    animator.setConversationMode(false);
+    assert.equal(animator.voiceListenUntil, 0);
+    assert.equal(animator.voiceListenWeight, 0);
+    assert.equal(animator.rafId, null, 'Voice should release the draw loop when the call ends');
   }
 
+  global.requestAnimationFrame = requestFrame;
+  global.cancelAnimationFrame = cancelFrame;
   console.log('2D sprite voice actions and expressions verified successfully!');
 }
 

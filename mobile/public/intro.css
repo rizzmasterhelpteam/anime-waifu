@@ -1,0 +1,74 @@
+#buddy-intro {
+  font-synthesis:weight;
+  position:fixed; inset:0; z-index:2147483646; display:grid; place-items:center;
+  overflow:hidden; background:#5962cf; color:white; font:900 16px system-ui,sans-serif;
+  transition:opacity .31s ease;
+}
+#buddy-intro.leave {opacity:0; pointer-events:none}
+#buddy-intro:before {
+  content:""; position:absolute; inset:-5%;
+  background:radial-gradient(ellipse at 80% 20%,#68b3ff99,transparent 34%),
+    radial-gradient(ellipse at 15% 40%,#649cff,transparent 50%),
+    radial-gradient(ellipse at 70% 85%,#cc95ff,transparent 54%),
+    linear-gradient(155deg,#374bbe,#9472fa 58%,#737cff);
+  animation:sky .3s both,drift 6s alternate infinite ease-in-out;
+}
+#buddy-intro .scene {
+  position:relative; width:min(100vw,55dvh); aspect-ratio:9/16; container-type:inline-size;
+  text-align:center; isolation:isolate;
+}
+#buddy-intro .scene:before,#buddy-intro .scene:after {
+  content:""; position:absolute; width:65%; height:23%; border-radius:50%;
+  background:linear-gradient(165deg,#f6caff99,#9988ff44); transform:rotate(-24deg);
+  right:-33%; bottom:-12%; box-shadow:-78cqw -25cqw 0 #d6bbff55;
+}
+#buddy-intro .scene:after {top:-17%;left:-40%;box-shadow:86cqw 33cqw 0 #e0d6ff44}
+#buddy-intro i {
+  position:absolute;aspect-ratio:1; background:#fff;z-index:-1;
+  clip-path:polygon(50% 0,64% 36%,100% 50%,64% 64%,50% 100%,36% 64%,0 50%,36% 36%);
+  animation:twinkle 1.2s infinite alternate ease-in-out;
+}
+#buddy-intro i:nth-child(3n){background:#fff5aa}
+#buddy-intro .mark {position:absolute;top:0;width:100%;animation:pop .38s .25s both}
+#buddy-intro img {width:24%;display:block;margin:auto;filter:drop-shadow(0 0 1.5cqw #ffdeff)}
+#buddy-intro b {
+  display:block; font:italic 1000 12cqw/1.1 system-ui,sans-serif; letter-spacing:-.65cqw;
+  -webkit-text-stroke:2.6cqw #3e2189;paint-order:stroke fill;
+  filter:drop-shadow(0 .7cqw 0 #432380) drop-shadow(0 0 1cqw #ffd1ff);
+}
+#buddy-intro b span{color:#efbaff}
+#buddy-intro small {display:inline-block;margin-top:3cqw;padding:.5cqw 4cqw;
+  border-radius:9cqw; background:#f8eeff;color:#4b2799;font:bold 4.2cqw system-ui;
+  box-shadow:0 0 2cqw white;border:2px solid white}
+#buddy-intro canvas {
+  position:absolute; height:56%; width:auto; left:50%; translate:-50% 0; bottom:10%;
+  background:center/contain no-repeat url('/assets/sprites/idle.png');
+  filter:drop-shadow(0 0 .5cqw white) drop-shadow(0 0 1.7cqw #ffd6ff);
+  animation:rise .43s .54s both,float 2s .97s ease-in-out infinite alternate;
+}
+#buddy-intro .orbit,#buddy-intro .ring {
+  position:absolute;left:7%;width:86%;height:12%;top:55%;border:solid .55cqw white;border-radius:50%;
+  box-shadow:0 0 1.6cqw #ffdbff,inset 0 0 1.4cqw #ffc7ff;animation:sky .5s .7s both,orbit 5s infinite alternate;
+}
+#buddy-intro .orbit:after {content:"✦";color:#fff4a1;font-size:9cqw;position:absolute;left:3%;text-shadow:0 0 2cqw #ff91be}
+#buddy-intro .ring {width:48%;left:26%;top:85%;height:5%;background:radial-gradient(#fff,#ffe0ff66 45%,transparent 65%);animation:sky .4s .5s both,pulse 1s infinite alternate}
+#buddy-intro .tag {position:absolute;width:27%;height:7.5%;display:flex;align-items:center;justify-content:center;
+  gap:1cqw;border-radius:9cqw;border:.5cqw solid #fff;box-shadow:0 0 2cqw #ffcaff;
+  font:bold 4.25cqw/1 system-ui; background:linear-gradient(155deg,#8863dc,#432099);rotate:-10deg;
+  animation:pop .29s var(--delay) both}
+#buddy-intro .tag:after {content:"";position:absolute;bottom:-1.35cqw;right:23%;width:2.4cqw;height:2.4cqw;transform:skew(20deg) rotate(45deg);border:solid white;border-width:0 .5cqw .5cqw 0;background:#50299f}
+#buddy-intro .tag svg{width:6cqw;height:6cqw;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+#buddy-intro .left{left:5%}
+#buddy-intro .right{right:5%;rotate:10deg}
+#buddy-intro .right:after{left:23%;transform:skew(-20deg) rotate(45deg)}
+#buddy-intro .high{top:34%}
+#buddy-intro .low{top:73%}
+#buddy-intro.quick .scene>*{animation-delay:0s}
+@keyframes sky{from{opacity:0}}
+@keyframes drift{to{transform:translate(3%,2%)}}
+@keyframes pop{0%{opacity:0;transform:scale(.72)}75%{transform:scale(1.045)}100%{transform:scale(1)}}
+@keyframes rise{from{opacity:0;transform:translateY(8%)}}
+@keyframes float{to{transform:translateY(-2%)}}
+@keyframes orbit{from{transform:rotate(-19deg)}to{transform:rotate(-9deg)}}
+@keyframes pulse{to{scale:1.07;opacity:.65}}
+@keyframes twinkle{from{opacity:.35;scale:.65}to{opacity:1;scale:1.2}}

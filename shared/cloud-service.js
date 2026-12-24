@@ -16,7 +16,7 @@
   if(data.session&&data.session.expires_at*1000<Date.now()+60000)return refreshSession();
   return data.session;
  }
- const fields=['name','activeModel','renderMode','sizePx','opacity','microMotion','bodyPhysics','physicsStrength','chestBounce','depth25D','autoStroll','interactionFrequency','cursorFollow','showBubbles','poseMode','motionQuotes'];
+ const fields=['name','crimsonAddress','activeModel','renderMode','sizePx','opacity','microMotion','bodyPhysics','physicsStrength','chestBounce','depth25D','autoStroll','interactionFrequency','cursorFollow','showBubbles','poseMode','motionQuotes'];
  const filter=s=>Object.fromEntries(fields.filter(k=>Object.hasOwn(s||{},k)).map(k=>[k,s[k]]));
  const checked=r=>{if(r.error)throw r.error;return r.data;};
  async function profile(user){checked(await client.from('profiles').upsert({id:user.id,display_name:String(user.user_metadata?.full_name||'').slice(0,60)},{onConflict:'id',ignoreDuplicates:true}));}
@@ -28,7 +28,8 @@
   const requestToken=accessToken=>fetch(config.url+'/functions/v1/companion-voice',{
    method:'POST',
    headers:{apikey:config.publishableKey,Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},
-   body:JSON.stringify({character:msg.character,motionVersion:msg.motionVersion,resumptionHandle:msg.resumptionHandle}),
+   body:JSON.stringify({character:msg.character,motionVersion:msg.motionVersion,liveModel:msg.liveModel,resumptionHandle:msg.resumptionHandle,
+    crimsonAddress:msg.character==='gothic_red' ? msg.crimsonAddress : undefined}),
    signal:AbortSignal.timeout(26000)
   });
   const parse=response=>response.json().catch(()=>null);
@@ -96,6 +97,29 @@
   const current=await session();
   if(msg.type==='CLOUD_STATUS')return{ok:true,user:current?{id:current.user.id,email:current.user.email}:null};
   if(!current)throw Error('Sign in first');
+  if (msg.type === 'CLOUD_MEMORY_GET') {
+   const row = checked(await client.from('companion_memory')
+    .select('notes,recap,recap_expires_at').eq('user_id', current.user.id).maybeSingle());
+   return {ok:true, userId:current.user.id, enabled:Boolean(row), notes:row?.notes || '',
+    recap:Date.parse(row?.recap_expires_at) > Date.now() ? row.recap : ''};
+  }
+  if (msg.type === 'CLOUD_MEMORY_SAVE') {
+   if (msg.expectedUserId !== current.user.id) throw Error('Your account changed. Reopen memory settings.');
+   const memory = client.from('companion_memory');
+   if (msg.enabled !== true) {
+    checked(await memory.delete().eq('user_id', current.user.id));
+   } else {
+    if (typeof msg.notes !== 'string' || typeof msg.recap !== 'string') throw Error('Invalid memory notes');
+    const notes = msg.notes.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const recap = msg.recap.trim();
+    if (notes.length > 12 || notes.some(line => [...line].length > 160) || [...recap].length > 320) {
+     throw Error('Use up to 12 notes of 160 characters each and a recap up to 320 characters.');
+    }
+    checked(await memory.upsert({user_id:current.user.id, notes:notes.join('\n'), recap,
+     recap_expires_at:new Date(Date.now() + 7 * 86400000).toISOString()},{onConflict:'user_id'}));
+   }
+   return {ok:true};
+  }
   if(msg.type==='CLOUD_PUSH'){
    const {settings}=await chrome.storage.local.get('settings');checked(await client.from('companion_preferences').upsert({user_id:current.user.id,settings:filter(settings)},{onConflict:'user_id'}));return{ok:true};
   }

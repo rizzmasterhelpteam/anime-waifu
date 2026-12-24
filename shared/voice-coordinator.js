@@ -265,7 +265,7 @@ function createWaifuVoiceCoordinator({ chrome, getAccount, broadcastToTabs }) {
     return serialize(async () => {
       const { voiceIntent, voiceDiagnostics = [] } = await getState();
       if (!isCurrent(voiceIntent, message)) return;
-      if (!["microphone", "audio", "ticket", "socket", "protocol"].includes(message.stage)) return;
+      if (!["microphone", "audio", "ticket", "socket", "protocol", "avatar"].includes(message.stage)) return;
       const entry = { at: Date.now(), stage: message.stage };
       if (/^[A-Za-z0-9_]{1,48}$/.test(message.code || "")) entry.code = message.code;
       if (/^[a-f0-9-]{36}$/i.test(message.requestId || "")) entry.requestId = message.requestId;

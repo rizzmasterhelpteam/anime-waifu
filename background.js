@@ -197,6 +197,7 @@ function mergeSettings(existing) {
   if (!globalThis.WAIFU_SHARED.ENABLE_3D_MODELS) out.renderMode = "2d";
   out.interactionFrequency=out.interactionFrequency==='quiet'?'quiet':'playful';
   out.motionQuotes = normalizeMotionQuotes(out.motionQuotes, existing?.customQuotes);
+  out.crimsonAddress = WAIFU_SHARED.normalizeCrimsonAddress(out.crimsonAddress);
   delete out.customQuotes;
   return out;
 }
@@ -354,6 +355,43 @@ const voice = createWaifuVoiceCoordinator({
   getAccount: async () => (await WAIFU_CLOUD.handle({ type: "CLOUD_STATUS" })).user
 });
 
+async function routeVoiceCue(msg, sender) {
+  const activeTab = async () => (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+  const tab = await activeTab();
+  const unavailable = { ok: false, code: "AVATAR_HIDDEN", error: "Open a tab with the companion visible." };
+  if (tab?.id == null || !/^https?:\/\//i.test(tab.url || "")) return unavailable;
+  if (msg.selectTarget) return { ok: true, tabId: tab.id };
+  if (msg.targetTabId != null && msg.targetTabId !== tab.id) return unavailable;
+
+  const discrete = Boolean(msg.action || msg.expression);
+  const send = async () => {
+    const snapshot = discrete || msg.listening ? await voice.status() : null;
+    const voiceSnapshot = snapshot?.intentId === msg.intentId && snapshot?.character === msg.character
+      ? snapshot : undefined;
+    return chrome.tabs.sendMessage(tab.id, { ...msg, voiceSnapshot }, { frameId: 0 }).catch(() => null);
+  };
+  let result = await send();
+  if (!discrete || (result && result.code !== "AVATAR_LOADING")) return result || unavailable;
+  // During the mount or a model switch the action must wait for a drawable avatar.
+  if (!result) {
+    const ping = await chrome.tabs.sendMessage(tab.id, { type: "WAIFU_PING" }, { frameId: 0 }).catch(() => null);
+    if (!ping) {
+      await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, files: ["content/bootstrap.js"] })
+        .catch(() => {});
+    } else if (!ping.enabled) {
+      return unavailable;
+    }
+  }
+  for (let attempt = 0; attempt < 14; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 105));
+    const active = await activeTab();
+    if (active?.id !== tab.id || active.url !== tab.url || !await voice.authorize(msg, sender)) return unavailable;
+    result = await send();
+    if (result && result.code !== "AVATAR_LOADING") return result;
+  }
+  return result || unavailable;
+}
+
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== "local" || !changes.settings) return;
   const previous = changes.settings.oldValue?.activeModel;
@@ -416,13 +454,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         if (msg.type === "CLOUD_VOICE_TOKEN") {
           const intent = await voice.authorize(msg, sender);
           if (!intent?.userId) return sendResponse({ ok: false, code: "CALL_ENDED", error: "This call has ended." });
-          const result = await WAIFU_CLOUD.handle({ ...msg, expectedUserId: intent.userId });
+          const crimsonAddress = intent.character === "gothic_red"
+            ? WAIFU_SHARED.normalizeCrimsonAddress((await chrome.storage.local.get("settings")).settings?.crimsonAddress)
+            : undefined;
+          const result = await WAIFU_CLOUD.handle({ ...msg, expectedUserId: intent.userId, crimsonAddress });
           if (!await voice.authorize(msg, sender)) return sendResponse({ ok: false, code: "CALL_ENDED", error: "This call has ended." });
           sendResponse(result);
           return;
         }
         if (msg.type === "CLOUD_SIGN_OUT") await voice.stop();
-        sendResponse(await WAIFU_CLOUD.handle(msg));
+        const result = await WAIFU_CLOUD.handle(msg);
+        if (msg.type === "CLOUD_MEMORY_SAVE" && result.ok) await voice.stop();
+        sendResponse(result);
       } catch (err) {
         sendResponse({ ok: false, error: String(err?.message || "Cloud request failed"),
           code: err?.code, retryAfter: err?.retryAfter, requestId: err?.requestId });
@@ -435,20 +478,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         return;
       }
       try {
-        if (msg.type === "WAIFU_AI_ACTION" && (msg.action || msg.expression || msg.selectTarget)) {
-          const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-          if (msg.selectTarget) {
-            sendResponse(tab?.id != null && /^https?:\/\//i.test(tab.url || "")
-              ? { ok: true, tabId: tab.id } : { ok: false, error: "Open a tab with the companion visible" });
-            return;
-          }
-          if (msg.targetTabId != null && msg.targetTabId !== tab?.id) {
-            sendResponse({ ok: false, error: "The active tab changed" });
-            return;
-          }
-          const result = tab?.id != null && /^https?:\/\//i.test(tab.url || "")
-            ? await chrome.tabs.sendMessage(tab.id, msg).catch(() => null) : null;
-          sendResponse(result || { ok: false, error: "Open a tab with the companion visible" });
+        if (msg.type === "WAIFU_AI_ACTION") {
+          sendResponse(await routeVoiceCue(msg, sender));
           return;
         }
         const tabs = await chrome.tabs.query({});

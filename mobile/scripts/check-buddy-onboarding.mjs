@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {PGlite} from "@electric-sql/pglite";
+import {greeting, parseAnswers, questions} from "../../shared/onboarding.mjs";
+const answers=["Maya","Funny banter","Playful","I stuck with a goal","Guitar practice"];
+assert.equal(questions.length,5);
+assert.ok(questions.slice(1).every(item=>item.choices.length===3));
+assert.deepEqual(parseAnswers(answers),answers);
+assert.equal(parseAnswers(["bad"]),null);
+assert.match(greeting(answers),/Guitar practice/);
+const db=new PGlite();
+const opted="10000000-1111-1111-1111-111111111111", skipped="20000000-1111-1111-1111-111111111111";
+await db.exec(`create schema auth;create table auth.users(id uuid primary key);
+create role authenticated;create role anon;create role service_role bypassrls;
+create function auth.uid() returns uuid language sql as 'select null::uuid';
+create function auth.jwt() returns jsonb language sql as 'select null::jsonb';
+insert into auth.users values('${opted}'),('${skipped}');`);
+for(const name of ["20261126120000_companion_memory","20261129075101_android_membership","20261212170000_buddy_memory","20261213180000_buddy_onboarding"]){
+  await db.exec(readFileSync(new URL("../../supabase/migrations/"+name+".sql",import.meta.url),"utf8"));
+}
+const reserve=async user=>(await db.query("select public.buddy_reserve_intro($1) as ok",[user])).rows[0].ok;
+const finish=(user,save)=>db.query("select public.buddy_finish_onboarding($1,$2,$3)",[user,answers,save]);
+assert.equal(await reserve(opted),true);
+assert.equal(await reserve(opted),false);
+await finish(opted,true);
+await finish(opted,true);
+await finish(skipped,false);
+await finish(skipped,true);
+assert.equal(await reserve(opted),false);
+const notes=(await db.query("select scope,note,follow_up,user_id from public.buddy_notes")).rows;
+assert.equal(notes.length,5);
+assert.ok(notes.every(note=>note.user_id===opted));
+assert.ok(notes.some(note=>note.note.includes("Guitar practice") && note.scope==="seraphina" && note.follow_up));
+await db.exec("set role authenticated");
+await assert.rejects(finish(skipped,true),/permission denied/);
+await db.close();
+console.log("Onboarding checks passed");

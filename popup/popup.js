@@ -9,7 +9,8 @@
     MOTION_IDS,
     MAX_MOTION_BUBBLES,
     DEFAULT_MOTION_QUOTES,
-    normalizeMotionQuotes
+    normalizeMotionQuotes,
+    normalizeCrimsonAddress
   } = window.WAIFU_SHARED;
   let WaifuMeshAnimator = window.WaifuMeshAnimator;
   let WaifuVrmAnimator = window.WaifuVrmAnimator;
@@ -78,6 +79,8 @@
     btnRetry: document.getElementById("btn-retry"),
     siteStatus: document.getElementById("site-status"),
     nameInput: document.getElementById("char-name-input"),
+    crimsonAddressControl: document.getElementById("crimson-address-control"),
+    crimsonAddress: document.getElementById("crimson-address-input"),
     toggleEnabled: document.getElementById("toggle-enabled"),
     statusSubtitle: document.getElementById("status-subtitle"),
     btnSiteToggle: document.getElementById("btn-site-toggle"),
@@ -315,6 +318,10 @@
 
     const isCustomModel = window.WAIFU_SHARED.ENABLE_3D_MODELS && settings.modelSource === "custom" && Boolean(settings.modelName);
     const curActiveModel = settings.activeModel || "seraphina";
+    els.crimsonAddressControl.hidden = curActiveModel !== "gothic_red" && curActiveModel !== "crimson";
+    if (document.activeElement !== els.crimsonAddress) {
+      els.crimsonAddress.value = normalizeCrimsonAddress(settings.crimsonAddress);
+    }
 
     if (els.statusSubtitle) {
       if (curRender === "2d") {
@@ -734,6 +741,19 @@
         els.siteStatus.textContent = response?.ok ? "Companion restart requested" : response?.error || "Could not connect to this page";
       } catch { els.siteStatus.textContent = "Reload this website and try again"; }
       els.btnRetry.disabled = !activeHost;
+    });
+
+    els.crimsonAddress.addEventListener("input", () => els.crimsonAddress.setCustomValidity(""));
+    els.crimsonAddress.addEventListener("change", () => {
+      const value = els.crimsonAddress.value.trim();
+      const address = normalizeCrimsonAddress(value);
+      if (value && !address) {
+        els.crimsonAddress.setCustomValidity("Enter a name using letters, numbers, spaces, or common name punctuation.");
+        els.crimsonAddress.reportValidity();
+        return;
+      }
+      els.crimsonAddress.value = address;
+      saveSettings({ crimsonAddress: address });
     });
 
     els.nameInput.addEventListener("change", () => {

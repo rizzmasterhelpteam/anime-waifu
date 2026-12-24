@@ -1,0 +1,159 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Floating character</title>
+<style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}body{display:flex;align-items:flex-end;justify-content:center}canvas{display:block;filter:drop-shadow(0 4px 3px #1a102b33)}</style></head><body><canvas aria-label="Floating character"></canvas>
+<script>globalThis.chrome={runtime:{getURL:path=>new URL(path,location.href).href}};</script>
+<script src="runtime/shared/defaults.js"></script><script src="runtime/shared/dance-player.js"></script><script src="runtime/content/animator.js"></script>
+<script src="reaction-poses.js"></script>
+<script src="touch-interactions.js"></script><script src="touch-poses.js"></script>
+<script>
+const id=new URLSearchParams(location.search).get('character');
+const character=['seraphina','gothic_red','demon_queen'].includes(id)?id:'seraphina';
+const reactions=new WAIFU_REACTIONS.ReactionPlayer(character);
+const reactionAssets=reactions.prepare();
+const touch=new WAIFU_TOUCH.TouchPosePlayer(character);
+const touchAssets=touch.prepare();
+let reactionRevision=0;
+let voicePriorityUntil=0,voiceCaption='',dragging=false,holdPressed=false,pendingExplicit=null,touchRevision=0;
+let danceRevision=0,danceTimer=null;
+let motionRevision=0,motionTimer=null,expressionTimer=null,voiceJump=false;
+const picker=new WAIFU_TOUCH.DialoguePicker(character);
+const bubbles=new WAIFU_TOUCH.BubbleController((text,entry)=>window.AssistantTouch?.bubble(text,entry?Math.max(1,Math.round(entry.until-performance.now())):0));
+const actor=new WaifuMeshAnimator(document.querySelector('canvas'),{modelKey:character,reactionPlayer:reactions,touchPlayer:touch,aspect:character==='demon_queen'?1.15:460/600,height:Math.max(80,innerHeight-5),depth25D:false,stableMotion:true,shuffleDances:true,stationaryIdle:true,physicsStrength:.2,chestBounce:.2});
+actor.reducedMotion={matches:false};
+const showContext=id=>bubbles.show(WAIFU_TOUCH.contextual[character]?.[id],"voice");
+function cancelFloatingDance(){
+  danceRevision++;clearTimeout(danceTimer);danceTimer=null;
+  if(actor.behavior?.id==='dance')actor.behavior=null;
+  actor.cancelDance();
+}
+function cancelFloatingMotion(){
+  motionRevision++;clearTimeout(motionTimer);motionTimer=null;
+  clearTimeout(expressionTimer);expressionTimer=null;
+  if(actor.behavior?.id==='staffStamp')actor.behavior=null;
+  if(voiceJump)touch.cancel();voiceJump=false;
+  actor.cancelVoiceAction();
+}
+async function playFloatingDance(){
+  if(character!=='seraphina'||dragging)return false;
+  if(actor.behavior?.id==='dance')actor.dancePlayer?.advanceVariant();
+  cancelFloatingDance();const generation=danceRevision;
+  try{
+    const duration=await actor.prepareDance()*1000;
+    if(generation!==danceRevision||dragging||actor.destroyed)return false;
+    actor.setWalking(false);touch.cancel();reactions.cancel();actor.cancelVoiceAction();
+    await actor.setPose('idle',false);
+    if(generation!==danceRevision)return false;
+    const start=performance.now();actor.behavior={id:'dance',start,until:start+duration,manual:true};actor.start();
+    danceTimer=setTimeout(()=>{if(generation===danceRevision)cancelFloatingDance();},duration+80);
+    return true;
+  }catch{return false;}
+}
+async function touchAction(id,options={}){
+  const revision=++touchRevision;
+  bubbles.show(picker.pick(id),"touch");
+  if(dragging||performance.now()<voicePriorityUntil)return;
+  if(actor.behavior?.id==='dance')cancelFloatingDance();
+  const started=performance.now();
+  // A floating double tap reacts with a planted pose. The room still uses its jump.
+  const plantedSurprise=id==='double_tap'&&character!=='demon_queen';
+  if(plantedSurprise)await reactionAssets;
+  else if(!touch.bitmap&&!await touchAssets)return;
+  if(performance.now()-started>450||revision!==touchRevision||touch.destroyed||dragging||(options.held&&!holdPressed))return;
+  cancelFloatingMotion();
+  if(plantedSurprise){touch.cancel();reactions.play('surprised',{duration:1.55,grounded:true});}
+  else touch.play(id,options);
+  actor.start();
+}
+const pressZones=new Map();
+window.floatingTouch=(e)=>{
+  if(!e||!Number.isFinite(e.x)||!Number.isFinite(e.y))return;
+  if(e.type==='down'){
+    pressZones.set(e.id,actor.getTouchZone(e.nx*innerWidth,e.ny*innerHeight)||'body');
+    if(pressZones.size>8)pressZones.delete(pressZones.keys().next().value);
+  }else if(e.type==='up'||e.type==='cancel'){
+    holdPressed=false;
+    if(touch.active?.id==='hold'||touch.pending?.id==='hold')touch.release();
+  }
+};
+window.floatingTap=(count,token)=>{
+  const zone=pressZones.get(token);
+  touchAction(count>=3?'repeated_taps':count===2?'double_tap':zone==='head'?'head_pat':zone==='hand'?'hand_tap':'tap');
+};
+window.floatingHold=()=>{holdPressed=true;touchAction('hold',{held:true});};
+// Position and gesture timing are owned by the native overlay. Drag uses the
+// same walk cycle as wandering, independent of the touch-pose atlas.
+window.floatingDrag=(active,released=false)=>{
+  if(active){
+    touchRevision++;voicePriorityUntil=0;
+    if(character==='seraphina')cancelFloatingDance();
+    touch.cancel();reactions.cancel();cancelFloatingMotion();
+    dragging=true;actor.setDragging(true);actor.setPointerLook(0,0,0,0);
+  }else{
+    dragging=false;actor.setDragging(false);actor.setWalking(false);actor.setDragVelocity(0);
+    if(released)bubbles.show(picker.pick('release'),"touch");
+    const request=pendingExplicit;pendingExplicit=null;
+    if(released&&request&&performance.now()-request.at<2500)setTimeout(()=>window.floatingReaction(...request.args),450);
+  }
+};
+window.floatingSwipe=direction=>touchAction('swipe',{direction});
+window.floatingAccessibilityTap=()=>touchAction('tap');
+window.floatingWalk=(moving,direction,speed)=>{if(moving&&actor.behavior?.id==='dance')cancelFloatingDance();actor.setWalking(moving,direction,speed);};
+window.floatingMouth=(openness)=>{
+  if(openness>0) actor.setConversationMode(true);
+  actor.setMouthOpen(openness);
+  if(openness>.12&&voiceCaption!=='speaking'){voiceCaption='speaking';showContext('speaking');}
+};
+window.floatingReaction=async(command,duration,intensity,explicit=false)=>{
+  if(command==='listen'){actor.setConversationMode(true);if(!dragging)actor.showVoiceListening();if(voiceCaption!=='listening'){voiceCaption='listening';showContext('listening');}return;}
+  const revision=++reactionRevision;
+  if(command==='stop'){cancelFloatingDance();cancelFloatingMotion();actor.setConversationMode(false);actor.setMouthOpen(0);voiceCaption='';voicePriorityUntil=0;pendingExplicit=null;return;}
+  if(command==='cancel'){cancelFloatingDance();cancelFloatingMotion();return;}
+  if(command==='dance'&&character==='seraphina'){
+    if(dragging){if(explicit)pendingExplicit={at:performance.now(),args:[command,duration,intensity,explicit]};return;}
+    if(await playFloatingDance()){voicePriorityUntil=performance.now()+10000;showContext('dance');}
+    return;
+  }
+  if(dragging){if(explicit)pendingExplicit={at:performance.now(),args:[command,duration,intensity,explicit]};return;}
+  if(touch.active&&!explicit)return;
+  if(explicit){if(!command.startsWith('expression:')||!voiceJump)touch.cancel();voicePriorityUntil=performance.now()+duration*1000;}
+  actor.setWalking(false);
+  if(command.startsWith('expression:')){
+    const id=command.slice(11);
+    if(!WAIFU_REACTIONS.faceOnly.includes(id)&&!['blush','shy','embarrassed','mad','pout','laugh','surprised','confused','thinking'].includes(id))return;
+    actor.setConversationMode(true);clearTimeout(expressionTimer);
+    actor.setExpression(id,intensity);
+    expressionTimer=setTimeout(()=>actor.setExpression('neutral',0),WAIFU_REACTIONS.facialDuration(id,duration)*1000);
+    return;
+  }
+  if(command.startsWith('motion:')){
+    const id=command.slice(7);
+    if(!['nod','head_shake','tilt','lean_in','chuckle','regal_lift','wing_flare','fold_arms','turn_away','look_back','point','victory','present','heart_pose','bow','stretch','ignore','jump','staff_slam'].includes(id))return;
+    if(['regal_lift','wing_flare','staff_slam'].includes(id)&&character!=='demon_queen')return;
+    cancelFloatingDance();cancelFloatingMotion();
+    const generation=motionRevision;
+    if(id==='staff_slam'){
+      await reactionAssets;
+      if(generation!==motionRevision||dragging||actor.destroyed)return;
+      if(reactions.motionMeta?.clips.staff_slam&&reactions.play('staff_slam',{duration,intensity,restart:true})){
+        actor.setConversationMode(true);actor.start();return;
+      }
+    }
+    if(id==='staff_slam'){try{await actor.prepareDemonMotion('staffStamp');}catch{return;}}
+    if(id==='jump'&&character!=='demon_queen'){await touchAssets;duration=Math.min(duration,2.1);}
+    if(generation!==motionRevision||dragging||actor.destroyed)return;
+    actor.setConversationMode(true);
+    voiceJump=id==='jump'&&character!=='demon_queen';
+    actor.playVoiceAction(id,{duration,intensity,provenance:explicit?'explicit':'contextual'});
+    motionTimer=setTimeout(()=>{if(generation===motionRevision)cancelFloatingMotion();},duration*1000+80);
+    return;
+  }
+  if(!reactions.bitmap && (!await reactionAssets || revision!==reactionRevision))return;
+  if(!WAIFU_REACTIONS.ids.includes(command))return;
+  cancelFloatingDance();
+  if(actor.voiceAction||actor.behavior?.id==='staffStamp'||voiceJump)cancelFloatingMotion();
+  if(reactions.play(command,{duration,intensity,restart:explicit})) actor.start();
+};
+actor.preloadAll().then(()=>actor.start());
+addEventListener('resize',()=>actor.resize(Math.max(80,innerHeight-5)));
+addEventListener('pagehide',()=>{cancelFloatingDance();cancelFloatingMotion();pressZones.clear();bubbles.destroy();actor.destroy();});
+document.addEventListener('visibilitychange',()=>actor.setPaused(document.hidden));
+</script></body></html>
