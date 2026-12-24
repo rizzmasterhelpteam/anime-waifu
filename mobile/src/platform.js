@@ -181,8 +181,10 @@ export function setVoiceHandlers(onCue, onStatus) {
   statusHandler = onStatus;
 }
 const recallCache = new Map();
+const journalCache = new Map();
 export function setVoiceSettings(character, memory) {
   if (currentCharacter !== character || memoryAllowed !== memory) recallCache.clear();
+  if (currentCharacter !== character) journalCache.clear();
   currentCharacter = character;
   memoryAllowed = memory;
 }
@@ -224,8 +226,25 @@ export async function loadRuntime() {
               reactionPoses: true,
               remindersEnabled:isAndroid && reminderContext.options.enabled && Boolean(reminderContext.user),
               timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+              journalVersion:msg.journalVersion,
+              journalReconnect:msg.journalReconnect,
             })),
           };
+        }
+        if (msg.type === "WAIFU_LOOKUP_JOURNAL") {
+          if (currentCharacter !== msg.character) return { ok:false, match:null };
+          const query = String(msg.args?.query || "").slice(0, 100);
+          const key = [msg.intentId, msg.character, query.toLowerCase().trim()].join(":");
+          if (journalCache.has(key)) return journalCache.get(key);
+          const data = await api("android-access", { action:"journal", operation:"lookup", character:msg.character, payload:{ query } });
+          const result = { ok:true, match:data.match ?? null };
+          if (journalCache.size < 16) journalCache.set(key, result);
+          return result;
+        }
+        if (msg.type === "WAIFU_MARK_JOURNAL_HEARD") {
+          if (currentCharacter !== msg.character || typeof msg.entryDate !== "string") return { ok:false };
+          const data = await api("android-access", { action:"journal", operation:"markHeard", character:msg.character, payload:{ entryDate: msg.entryDate } });
+          return { ok:true, marked:Boolean(data?.marked) };
         }
         if (msg.type === "WAIFU_SAVE_MEMORY_NOTE") {
           if (msg.tool === "schedule_reminder") return scheduleConversationReminder(msg.character,msg.args,msg.toolId);
@@ -257,7 +276,7 @@ export async function loadRuntime() {
           return {ok:true};
         }
         if (msg.type === "WAIFU_OFFSCREEN_STATUS") {
-          if (msg.state !== "on") recallCache.clear();
+          if (msg.state !== "on") { recallCache.clear(); journalCache.clear(); }
           statusHandler?.(msg);
         }
         if (msg.type === "WAIFU_VOICE_SESSION_INTERRUPT")

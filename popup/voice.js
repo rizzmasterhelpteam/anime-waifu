@@ -346,9 +346,34 @@
    }
  }
 
+ function tryConfirmJournalHeard(s, c) {
+   const opening = s?.pendingJournalOpening;
+   if (!opening || s.journalMarkInFlight || session !== s || s.connection !== c) return;
+   const spoken = (c.pendingSpokenCheck?.transcript || c.outputTranscript || "").toLowerCase();
+   const playedSec = c.playedDurationSec || 0;
+   const drained = Boolean(c.pendingSpokenCheck?.completed || c.turnCompleted) && s.sources.size === 0;
+   const doneOrSubstantial = drained || playedSec >= 0.35;
+   const terms = Array.isArray(opening.matchTerms) ? opening.matchTerms : [];
+   const shared = spoken.trim().length > 0 && terms.some(term => {
+     const clean = String(term || "").toLowerCase().trim();
+     return clean.length >= 4 && spoken.includes(clean);
+   });
+   if (playedSec <= 0 || !doneOrSubstantial || !shared) return;
+   s.pendingJournalOpening = null;
+   s.journalMarkInFlight = true;
+   c.pendingSpokenCheck = null;
+   deliver(s, "WAIFU_MARK_JOURNAL_HEARD", { entryDate: opening.entryDate })
+     .catch(() => { if (session === s && !s.pendingJournalOpening) s.pendingJournalOpening = opening; })
+     .finally(() => { if (session === s) s.journalMarkInFlight = false; });
+ }
+
  function clearPlayback(s) {
    clearAvatarCues(s.connection);
-   if (s.connection) s.connection.replyAudioStart = s.connection.replyAudioEnd = null;
+   if (s.connection) {
+     s.connection.replyAudioStart = s.connection.replyAudioEnd = null;
+     s.connection.pendingSpokenCheck = null;
+     s.connection.playedDurationSec = 0;
+   }
    for (const source of s.sources) {
      source.onended = null;
      try { source.stop(); } catch {}
@@ -451,12 +476,17 @@
    const source = s.audio.createBufferSource();
    source.buffer = buffer;
    source.connect(s.analyser);
+   const conn = s.connection;
    const startAt = Math.max(s.audio.currentTime + .015, s.nextAudio);
    s.nextAudio = startAt + buffer.duration;
    s.sources.add(source);
    source.onended = () => {
      source.disconnect();
      s.sources.delete(source);
+     if (session === s && conn && s.connection === conn) {
+       conn.playedDurationSec = (conn.playedDurationSec || 0) + (buffer.duration || 0);
+       tryConfirmJournalHeard(s, conn);
+     }
      if (session === s && !s.sources.size) {
        s.playbackEndedAt = Date.now();
        deliver(s, "WAIFU_AI_ACTION", { mouthOpen: 0 }).catch(() => {});
@@ -529,7 +559,15 @@
 
      const analyser = s.analyser = audio.createAnalyser();
      analyser.fftSize = 512;
-     analyser.connect(audio.destination);
+     // Compress only the speaker output, keeping mouth animation and mic input responsive.
+     const compressor = audio.createDynamicsCompressor();
+     compressor.threshold.value = -14;
+     compressor.knee.value = 6;
+     compressor.ratio.value = 8;
+     compressor.attack.value = 0.003;
+     compressor.release.value = 0.16;
+     analyser.connect(compressor);
+     compressor.connect(audio.destination);
      const samples = new Float32Array(analyser.fftSize);
      let previous = 0;
      const input = s.input = audio.createMediaStreamSource(stream);
@@ -665,6 +703,12 @@
    }
 
    const content = data.serverContent;
+   const outText = content?.outputTranscription?.text;
+   if (typeof outText === "string" && outText.trim()) {
+     const prev = c.outputTranscript || "";
+     c.outputTranscript = (outText.startsWith(prev) ? outText : prev + outText).slice(0, 1200);
+     tryConfirmJournalHeard(s, c);
+   }
    if (content?.interimInputTranscription?.text) {
      c.interimTranscript = String(content.interimInputTranscription.text).slice(0, 500);
      showListening(s);
@@ -684,6 +728,8 @@
    if (content?.interrupted) {
      if (!s.sources.size || Date.now() - (s.lastBargeAt || 0) < 1800) {
        clearPlayback(s);
+       c.outputTranscript = "";
+       c.turnCompleted = false;
        deliver(s, "WAIFU_VOICE_SESSION_INTERRUPT").catch(() => {});
      }
      c.motionUsed = Boolean(c.directMotion);
@@ -706,18 +752,22 @@
      c.handledTools.add(tool.id);
      if (c.handledTools.size > 64) c.handledTools.delete(c.handledTools.values().next().value);
      c.pendingTools.add(tool.id);
+     const journalTool = tool.name === "lookup_character_journal";
      const memoryTool = ["remember_user_note","search_memory","forget_memory","schedule_reminder"].includes(tool.name);
      const writeKey = tool.name === "remember_user_note" ? "memoryWriteUsed" : tool.name === "schedule_reminder" ? "reminderUsed" : null;
      const duplicateWrite = writeKey && c[writeKey];
      if (writeKey) c[writeKey] = true;
-     const resultPromise = duplicateWrite ? Promise.resolve({saved:false,error:"Already handled a request of this type this turn."}) : memoryTool
+     const resultPromise = duplicateWrite ? Promise.resolve({saved:false,error:"Already handled a request of this type this turn."}) : journalTool
+       ? deadline(message(s, "WAIFU_LOOKUP_JOURNAL", { args:tool.args }), 4000, "JOURNAL_TIMEOUT")
+           .then(({ok,...result}) => result, () => ({ match:null, error:"Journal lookup unavailable" }))
+       : memoryTool
        ? deadline(message(s, "WAIFU_SAVE_MEMORY_NOTE", { tool:tool.name, toolId:tool.id, args:tool.args, note:tool.args?.note }), tool.name === "schedule_reminder" ? 10000 : 5000, "MEMORY_TIMEOUT")
            .then(({ok,...result}) => result, () => ({ saved:false, error:tool.name === "schedule_reminder" ? "Reminder scheduling was unavailable; ask the user to check Settings > Reminders." : "Memory unavailable" }))
        : handleMotionTool(s, c, tool);
      resultPromise.then(result => {
        if (session !== s || s.connection !== c || !c.pendingTools.delete(tool.id)) return;
        send(c, { toolResponse: { functionResponses: [
-         { id: tool.id, name: tool.name, response: tool.name === requestTool || memoryTool ? result : { ...result, scheduling: "SILENT" } }
+         { id: tool.id, name: tool.name, response: tool.name === requestTool || memoryTool || journalTool ? result : { ...result, scheduling: "SILENT" } }
        ] } });
      }).catch(() => {});
    }
@@ -737,6 +787,13 @@
    if (content?.turnComplete) {
      // A tool-only boundary can precede the spoken reply on Live 1.
      if (c.queuedCue && c.startCue && !c.replyAudioEnd) return;
+     if (s.pendingJournalOpening && (c.outputTranscript || "").trim()) {
+       c.turnCompleted = true;
+       c.pendingSpokenCheck = { transcript: c.outputTranscript, completed: true };
+       tryConfirmJournalHeard(s, c);
+     }
+     c.outputTranscript = "";
+     c.turnCompleted = false;
      // A late cue can still join speech already buffered for this reply.
      const audibleUntil = s.audio && c.replyAudioEnd - s.audio.currentTime;
      c.startCue?.(audibleUntil > .08 ? Math.max(s.audio.currentTime, c.replyAudioStart) : null);
@@ -819,7 +876,8 @@
      const handle = s.handle;
      stage = "ticket";
      const ticket = await deadline(message(s, "CLOUD_VOICE_TOKEN", {
-       motionVersion: 4, liveModel: handle ? s.model : "gemini-live-1", resumptionHandle: handle
+       motionVersion: 4, liveModel: handle ? s.model : "gemini-live-1", resumptionHandle: handle,
+       journalVersion: 1, journalReconnect: Boolean(s.hasConnected)
      }), 29000, "TICKET_TIMEOUT");
      if (!current()) return;
      if (!["gemini-live-1", "gemini-3.8-live"].includes(ticket.model) || !ticket.token ||
@@ -844,6 +902,9 @@
        return connect(s, renewal);
      }
      s.model = ticket.model;
+     if (!s.hasConnected && !renewal && ticket.journalOpening?.entryDate) {
+       s.pendingJournalOpening = ticket.journalOpening;
+     }
      attachSocket(s, ticket, handle);
      s.pending = null;
    } catch (error) {
@@ -901,6 +962,8 @@
  function changeCharacter(s, character) {
    if (session !== s || s.character === character) return;
    s.character = character;
+   s.pendingJournalOpening = null;
+   s.journalMarkInFlight = false;
    s.lastReplyLead = null;
    s.lastMicSpeechAt = 0;
    s.pending = null;

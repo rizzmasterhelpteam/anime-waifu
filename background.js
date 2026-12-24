@@ -472,6 +472,41 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       return;
     }
+    if (msg.type === "WAIFU_LOOKUP_JOURNAL") {
+      const intent = await voice.authorize(msg, sender);
+      if (!intent?.userId || intent.character !== msg.character) {
+        sendResponse({ ok: false, match: null, error: "Call ended" });
+        return;
+      }
+      try {
+        const result = await WAIFU_CLOUD.handle({
+          type: "CLOUD_JOURNAL_LOOKUP",
+          character: intent.character,
+          query: String(msg.args?.query || "").slice(0, 100)
+        });
+        sendResponse(result);
+      } catch (err) {
+        sendResponse({ ok: false, match: null, error: String(err?.message || "Journal lookup unavailable") });
+      }
+      return;
+    }
+    if (msg.type === "WAIFU_MARK_JOURNAL_HEARD") {
+      const intent = await voice.authorize(msg, sender);
+      if (!intent?.userId || intent.character !== msg.character) {
+        sendResponse({ ok: false, marked: false });
+        return;
+      }
+      try {
+        sendResponse(await WAIFU_CLOUD.handle({
+          type: "CLOUD_JOURNAL_MARK_HEARD",
+          character: intent.character,
+          entryDate: msg.entryDate
+        }));
+      } catch {
+        sendResponse({ ok: false, marked: false });
+      }
+      return;
+    }
     if (msg.type === "WAIFU_VOICE_SESSION_INTERRUPT" || msg.type === "WAIFU_AI_ACTION") {
       if (!await voice.authorize(msg, sender)) {
         sendResponse({ ok: false, error: "Voice document required" });

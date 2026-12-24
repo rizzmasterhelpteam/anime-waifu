@@ -129,3 +129,16 @@ test("memory requests use the authenticated account and restrict allowed operati
   assert.equal((await service.request({...input,operation:"start"})).status,400);
   assert.equal((await service.request({...input,character:"shared"})).status,400);
 });
+test("journal lookups and markHeard are separate from memory, scoped to authenticated user, and enforce ownership", async () => {
+  const service = fixture();
+  const input = {action:"journal",operation:"lookup",character:"demon_queen",userId:"someone-else",payload:{query:"orchid"}};
+  assert.equal((await service.request(input)).status,200);
+  assert.equal(service.recorded.name,"buddy_journal_lookup");
+  assert.equal(service.recorded.args.p_user,"actual-user");
+  assert.equal(service.recorded.args.p_enforce_ownership,undefined);
+  assert.equal((await service.request({action:"journal",operation:"markHeard",character:"seraphina",payload:{entryDate:"2026-12-02"}})).status,200);
+  assert.equal(service.recorded.name,"buddy_journal_mark_heard");
+  assert.equal((await service.request({action:"journal",operation:"markHeard",character:"seraphina",payload:{entryDate:"bad-date"}})).status,400);
+  assert.equal((await service.request({...input,operation:"generate"})).status,400);
+  assert.equal((await service.request({...input,character:"invalid"})).status,400);
+});

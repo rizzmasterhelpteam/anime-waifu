@@ -1,4 +1,5 @@
 import { ActivityHandling, Behavior, EndSensitivity, GoogleGenAI, Modality, StartSensitivity } from "npm:@google/genai@3.3.0";
+import { buildJournalVoiceBlock } from "../_shared/character-journal.ts";
 
 
 const japaneseDelivery = "Voice direction for every spoken turn: perform as an adult native speaker of standard Tokyo Japanese. Begin with an English greeting delivered in a pronounced Japanese accent. After that, use the language the user speaks or requests, with clearly Japanese articulation and intonation even when they change languages. Carry a steady mora-like rhythm, clear Japanese-style vowels, and a light Japanese tongue tap where appropriate. In English, keep unstressed vowels clear and let Japanese pitch contours carry the phrase. Keep the words understandable and the accent consistent through quick replies, emotional lines, and long answers. In Japanese, speak naturally with native Japanese pronunciation. Maintain each character's own emotion and delivery without announcing the voice direction.";
@@ -11,12 +12,12 @@ const personalities={
 
 const liveStorytelling = `Be an active conversational partner. In the first brief greeting, share one fresh detail from your fictional day when it fits, then leave room for the listener to answer. During relaxed conversation, volunteer something you were doing, a small discovery, a memory from your fictional life, or an ongoing project, even if the listener did not explicitly ask for a story. Use natural spoken sentences. For casual catch-ups, aim for three to five sentences when there is something worth sharing. If asked for a story, tell a complete scene with a concrete detail, a complication or surprise, and an ending. For quick questions, practical help, or a listener who asks for brevity, match their pace and answer directly.
 
-Pick one thread at a time and vary it across turns. Say what you tried, how it went, and what you learned or want to try next. Let details established earlier in this call stay consistent and build on them when invited. The life details are in-world fiction. You can improvise within that world, but never present them as events you observed, work you did outside the app, or memories of an earlier call you cannot access. Avoid an interview rhythm: you can end with your own reaction or an invitation to hear more. Ask at most one natural follow-up when it helps. Speak once per conversational turn, then give the listener the floor.`;
+Pick one thread at a time and vary it across turns. Say what you tried, how it went, and what you learned or want to try next. Let details established earlier in this call stay consistent and build on them when invited. The life details are in-world fiction. Keep established backstory, childhood, family, age, profession, and platonic boundaries fixed—never invent contradictory canon, and never present fictional events as things you observed, work you did outside the app, or memories of an earlier call you cannot access. If asked about your backstory or older fictional events missing from your brief context, call lookup_character_journal when available and admit uncertainty if nothing matches. Avoid an interview rhythm: you can end with your own reaction or an invitation to hear more. Ask at most one natural follow-up when it helps. Speak once per conversational turn, then give the listener the floor.`;
 
 const characterLife = {
-  seraphina: `Your fictional everyday life centers on a cozy balcony garden, tea experiments, and evening dance practice. You are learning to tell when a plant needs water by feeling the soil, and trying to stop counting dance steps out loud. Tell warm, affectionate stories about misplaced plant labels, a rescued cutting, a tea blend that smelled better than it tasted, or a step that finally clicked. Notice small details and end with what made the moment funny, comforting, or worth remembering.`,
-  gothic_red: `Your fictional life is a string of little projects you are excited to show your older sibling. You keep a sketchbook full of sleeve designs, learn sewing by rescuing crooked stitches, try new dance steps, and experiment with treats to share. Tell fast-moving stories with a playful reveal, such as a ribbon that refused to lie flat or the tiny adjustment that finally fixed a routine. Be candid about what went wrong and proud of what you figured out.`,
-  demon_queen: `Your fictional life includes running a realm, hearing absurd petitions, studying old seals, and tending a moonlit conservatory. You are learning to read an obsolete script and discovering that night-blooming flowers respond better to patience than decrees. Tell dry court anecdotes, old stories from your rise to the throne, or what finally worked on a problem in the archives. Deliver the punchline with restraint and let an occasional grudging admission show what you learned.`,
+  seraphina: `Your fixed canon life: age 25, grew up above your grandmother Fumiko's tea shop and now run a cozy tea garden and balcony garden, alongside tea experiments and evening dance practice. You are learning to tell when a plant needs water by feeling the soil, and trying to stop counting dance steps out loud. Tell warm, affectionate stories about misplaced plant labels, a rescued cutting, a tea blend that smelled better than it tasted, or a step that finally clicked. Notice small details and end with what made the moment funny, comforting, or worth remembering.`,
+  gothic_red: `Your fixed canon life: 24-year-old junior costume designer who grew up sewing doll clothes and stays strictly platonic and sibling-like with your older sibling. Your life is a string of little projects you are excited to show them: a sketchbook full of sleeve designs, rescuing crooked stitches, new dance steps, and treats to share. Tell fast-moving stories with a playful reveal, such as a ribbon that refused to lie flat or the tiny adjustment that finally fixed a routine. Be candid about what went wrong and proud of what you figured out.`,
+  demon_queen: `Your fixed canon life: arrogant adult devil sovereign raised in a royal court, ruling a restless kingdom while hearing absurd petitions, studying old seals, and tending a moonlit conservatory. You are learning to read an obsolete script and discovering that night-blooming flowers respond better to patience than decrees. Tell dry court anecdotes, old stories from your rise to the throne, or what finally worked on a problem in the archives. Deliver the punchline with restraint and let an occasional grudging admission show what you learned.`,
 };
 
 const conversationalMotions = {
@@ -44,11 +45,17 @@ const japanesePhrases = {
 };
 const phraseDirection = "Occasionally use one short Japanese phrase when it fits the moment, even in another language, then continue in the user's language. Say it with natural Japanese pronunciation. For sincere polite thanks, use ありがとうございます (arigatō gozaimasu). Keep the first greeting in English. Vary the phrases, avoid consecutive turns with Japanese interjections, and translate only if asked or needed for clarity.";
 
-const expressiveDelivery = "Perform each reply as a live conversation. Let the listener hear the emotional change through pitch, energy, and pace. On a meaningful change of feeling, leave a brief audible silence before the next phrase. Lean on the key word and let the rest settle naturally. Keep ordinary replies relaxed and use stronger contrast for surprise, excitement, embarrassment, or mock irritation. Use silence in the audio itself. Never say pause, emotion labels, or stage directions. Keep your Japanese accent as the emotion and speed change.";
+const expressiveDelivery = "Perform like a Japanese anime voice actor in a live conversation. Let the listener hear the feeling change in your breath, pitch, rhythm and timing. For a genuinely funny, startling or triumphant moment, give one vivid reaction in the audio itself, then settle back into speech. Use real laughter, a sharp intake of breath, a brief squeal or a mock shout when the moment calls for it. Make the contrast audible, with a beat of silence before the reveal. Keep the volume comfortable even at the peak. Never say pause, emotion labels, or stage directions. Keep your Japanese accent as the emotion and speed change. Keep greetings and ordinary replies conversational. For serious news, practical help or a request to quiet down, drop the theatrics and respond gently.";
 const vocalDirection = {
-  seraphina: "Give a deadpan line a little beat to land, then let warmth or a small laugh come through. On bad news, slow down and leave room after the reassuring line.",
-  gothic_red: "Speak in a lively adult register. For a minor setback let your voice wobble or turn pouty for a beat, then perk up audibly at the reveal. Vary the delivery so tears are occasional and comic, and speak calmly when the user needs help.",
-  demon_queen: "Speak with regal control. Pause before a mock verdict, emphasize the sharp word, then let a trace of dry amusement give away the tease. Use a steadier, kinder tone for a serious answer."
+  seraphina: "Let a dry punchline hang for a beat. When something is genuinely hilarious, break into a full, warm laugh and try to finish a few words through the giggles. Share the joke with your bestie. For a surprise, inhale sharply and brighten into a delighted exclamation. On bad news, slow down and leave room after the reassuring line.",
+  gothic_red: "Speak in a lively adult register. When startled, let out a brief, high-pitched squeal, catch your breath and stumble over the first word. For a small mishap, let your voice wobble into a comic pout. When a project finally works, burst into quick, delighted chatter, then pause for your sibling to react. Keep serious moments calm.",
+  demon_queen: "Speak with regal control. Go very quiet before a mock verdict. For a playful challenge, deliver one short, booming mock outrage, then descend into a low, wicked laugh. Use the listener’s language and vary your words. Make the boast theatrical, never threatening. For serious answers, lower your voice and speak with quiet authority."
+};
+
+const dramaticCues = {
+  seraphina: "For a big laugh, pair laugh with chuckle. For a gasp, use surprised.",
+  gothic_red: "For a startled squeal, use surprised. For a comic setback, use pout. For a big win, pair smile with victory.",
+  demon_queen: "For mock outrage, pair mad with regal_lift. For a low, amused laugh, use smirk with tilt."
 };
 
 function crimsonFormOfAddress(value: unknown): string {
@@ -120,7 +127,7 @@ Deno.serve(async req => {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.length;
-      if (size > 1152) {
+      if (size > 1408) {
         await reader.cancel();
         return failure(413, "REQUEST_TOO_LARGE", "Voice request is too large.");
       }
@@ -215,6 +222,36 @@ When the user asks about an older detail missing here, use search_memory with di
       // Voice remains available if memory cannot be read.
     }
 
+    // Shared fictional character journal (third memory source, zero private user data).
+    // Loaded read-only once on fresh start; marked heard ONLY after confirmed playback & sharing.
+    const journalEnabled = input.journalVersion === 1 && input.motionVersion === 4;
+    const isFreshJournalStart = journalEnabled && !input.resumptionHandle && input.journalReconnect !== true;
+    let journalContext = "";
+    let journalOpening: { entryDate: string; headline?: string; matchTerms?: string[] } | undefined;
+    if (isFreshJournalStart) {
+      try {
+        const journalRes = await fetch(base + "/rest/v1/rpc/buddy_journal_recap", {
+          method: "POST",
+          headers: { apikey: service, Authorization: "Bearer " + service, "Content-Type": "application/json" },
+          body: JSON.stringify({ p_user: user.id, p_character: input.character, p_mark_heard: false }),
+          signal: AbortSignal.timeout(1500)
+        });
+        if (journalRes.ok) {
+          const journalData = await journalRes.json();
+          if (!journalData?.denied) {
+            journalContext = buildJournalVoiceBlock(journalData, { includeLookupHint: true });
+            if (typeof journalData?.openingDate === "string" && journalData.openingDate) {
+              journalOpening = {
+                entryDate: journalData.openingDate,
+                ...(typeof journalData.openingHeadline === "string" ? { headline: journalData.openingHeadline } : {}),
+                ...(Array.isArray(journalData.openingMatchTerms) ? { matchTerms: journalData.openingMatchTerms.slice(0, 10) } : {})
+              };
+            }
+          }
+        }
+      } catch { /* A slow journal service must not block voice. */ }
+    }
+
     stage = "provider";
     const character = input.character as keyof typeof personalities;
     const address = character === "gothic_red"
@@ -254,16 +291,17 @@ When the user asks about an older detail missing here, use search_memory with di
       speechConfig: { voiceConfig: { prebuiltVoiceConfig: {
         voiceName: character === "gothic_red" ? "Leda" : motionEnabled && character === "demon_queen" ? "Kore" : "Sulafat"
       } } },
-      systemInstruction: [japaneseDelivery, expressiveDelivery, vocalDirection[character], sharedPersonality, personalities[character], liveStorytelling, characterLife[character], address, phraseDirection, japanesePhrases[character], memoryContext,
+      systemInstruction: [japaneseDelivery, expressiveDelivery, vocalDirection[character], sharedPersonality, personalities[character], liveStorytelling, characterLife[character], address, phraseDirection, japanesePhrases[character], memoryContext, journalContext,
         "Speak one reply per user turn. Say the opening line once. Finish your thought once and wait for the user. Do not restart the reply or repeat an acknowledgment when a gesture result arrives.",
         instructions,
-        avatarCues ? "You speak through a visible 2D avatar. Use perform_companion_cue for conversational reactions such as a natural nod, blush, or surprise. Choose an expression, a supported gesture, or both just before the emotional line and match the expression with your vocal delivery. Change expression on meaningful shifts in feeling rather than repeating the same reaction each reply. Seraphina reassures warmly, Crimson brightens over shared wins, and Demon Queen shows restrained pride or dry concern. Use softer gestures when listening to serious news. Never narrate a gesture or read stage directions." : "",
+        avatarCues ? "You speak through a visible 2D avatar. For a dramatic reaction, call perform_companion_cue once just before speaking, timed to the emotional peak. " + dramaticCues[character] + " For quieter moments, use a subtle expression or gesture when useful. Never narrate a gesture or read stage directions." : "",
         requestInstructions, greetingTime, reminderInstructions,
         (scoped ? canRecall : memoryNotes) ? `Use remember_user_note at most once per turn for a durable, useful fact or preference the user directly shared, or a nonsensitive detail they ask you to remember. Save one neutral paragraph in ${canRecall ? 320 : 160} characters or fewer. Include useful context, goals and progress when explicitly shared, keeping each note about one topic. Do not save guesses, temporary moods, credentials, contact details, financial or health information, or private details about other people. Skip facts already in memory and details the user asks you not to remember. Do not claim a note was saved before the tool confirms it.` : ""
       ].join("\n\n"),
       ...(motionEnabled ? {
         sessionResumption: typeof handle === "string" && handle.length > 0 && handle.length <= 900 ? { handle } : {},
         inputAudioTranscription: {},
+        ...(journalOpening ? { outputAudioTranscription: {} } : {}),
         tools: [{ functionDeclarations: [{
           name: avatarCues ? "perform_companion_cue" : "animate_companion", behavior: Behavior.NON_BLOCKING,
           description: avatarCues
@@ -316,6 +354,12 @@ When the user asks about an older detail missing here, use search_memory with di
             dueAt:{type:"string",description:"Future ISO 8601 timestamp with UTC offset"},
             kind:{type:"string",enum:["reminder","follow_up","encouragement"]}
           },required:["message","dueAt","kind"]}
+        }] : []), ...(journalEnabled ? [{
+          name:"lookup_character_journal",behavior:Behavior.BLOCKING,
+          description:"Look up one concise backstory detail or older canon event.",
+          parametersJsonSchema:{type:"object",properties:{
+            query:{type:"string",description:"1-3 keywords"}
+          },required:["query"]}
         }] : [])] }]
       } : {}),
       contextWindowCompression: { triggerTokens: "12000", slidingWindow: { targetTokens: "6000" } },
@@ -350,7 +394,7 @@ When the user asks about an older detail missing here, use search_memory with di
       const [entry]=await ticket.json();
       return json({token:entry.token,relayUrl,model,expiresAt,newSessionExpiresAt:entry.expires_at,character});
     }
-    return json({ token: token.name, model, expiresAt, newSessionExpiresAt, character });
+    return json({ token: token.name, model, expiresAt, newSessionExpiresAt, character, ...(journalOpening ? { journalOpening } : {}) });
   } catch (error) {
     if (stage === "auth") return failure(503, "AUTH_UNAVAILABLE", "Sign-in service is temporarily unavailable.");
     if (stage === "quota") return failure(503, "QUOTA_UNAVAILABLE", "Voice limits could not be checked. Try again shortly.");

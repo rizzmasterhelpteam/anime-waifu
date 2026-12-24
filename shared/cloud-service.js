@@ -29,6 +29,7 @@
    method:'POST',
    headers:{apikey:config.publishableKey,Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},
    body:JSON.stringify({character:msg.character,motionVersion:msg.motionVersion,liveModel:msg.liveModel,resumptionHandle:msg.resumptionHandle,
+    journalVersion:msg.journalVersion,journalReconnect:msg.journalReconnect,
     crimsonAddress:msg.character==='gothic_red' ? msg.crimsonAddress : undefined}),
    signal:AbortSignal.timeout(26000)
   });
@@ -128,6 +129,28 @@
    await updateSettings(filter(row.settings));return{ok:true};
   }
   if(msg.type==='CLOUD_CLEAR_HISTORY'){checked(await client.from('conversations').delete().eq('user_id',current.user.id));return{ok:true};}
+  if(msg.type==='CLOUD_JOURNAL_LOOKUP'){
+   const response=await fetch(config.url+'/functions/v1/buddy-journal',{
+    method:'POST',
+    headers:{apikey:config.publishableKey,Authorization:'Bearer '+current.access_token,'Content-Type':'application/json'},
+    body:JSON.stringify({action:'lookup',character:msg.character,query:String(msg.query||'').slice(0,100)}),
+    signal:AbortSignal.timeout(4000)
+   });
+   const body=await response.json().catch(()=>null);
+   if(!response.ok||!body)return{ok:false,match:null,error:body?.error||'Journal lookup unavailable'};
+   return{ok:true,match:body.match??null};
+  }
+  if(msg.type==='CLOUD_JOURNAL_MARK_HEARD'){
+   const response=await fetch(config.url+'/functions/v1/buddy-journal',{
+    method:'POST',
+    headers:{apikey:config.publishableKey,Authorization:'Bearer '+current.access_token,'Content-Type':'application/json'},
+    body:JSON.stringify({action:'markHeard',character:msg.character,entryDate:msg.entryDate}),
+    signal:AbortSignal.timeout(4000)
+   });
+   const body=await response.json().catch(()=>null);
+   if(!response.ok||!body)return{ok:false,marked:false};
+   return{ok:true,marked:Boolean(body.marked)};
+  }
   throw Error('Unknown cloud action');
  }};
 })(globalThis);

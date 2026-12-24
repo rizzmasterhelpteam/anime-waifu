@@ -9,8 +9,10 @@ async function endpointChecks(){
  let handler,providerConfig,authStatus=200,anonymous=false,quotaOK=true,key='server-test-key',calls=0,providerStatus;
  const logs=[];
  let memory = [];
- const source=read('supabase/functions/companion-voice/index.ts').replace(/^import .*;\r?\n/,'');
- const context={Response,Request,Headers,AbortSignal,TextDecoder,TextEncoder,Uint8Array,URL,crypto:require('node:crypto').webcrypto,Date,JSON,Modality:{AUDIO:'AUDIO'},
+ const source=read('supabase/functions/companion-voice/index.ts').replace(/^import .*;\r?\n/gm,'');
+ const journalSrc=read('supabase/functions/_shared/character-journal.ts').replace(/^export /gm,'');
+ const journalCtx={};vm.runInNewContext(transformSync(journalSrc,{loader:'ts',target:'es2022'}).code,journalCtx);
+ const context={Response,Request,Headers,AbortSignal,TextDecoder,TextEncoder,Uint8Array,URL,crypto:require('node:crypto').webcrypto,Date,JSON,buildJournalVoiceBlock:journalCtx.buildJournalVoiceBlock,Modality:{AUDIO:'AUDIO'},
   Behavior:{NON_BLOCKING:'NON_BLOCKING',BLOCKING:'BLOCKING'},StartSensitivity:{START_SENSITIVITY_LOW:'START_SENSITIVITY_LOW'},EndSensitivity:{END_SENSITIVITY_LOW:'END_SENSITIVITY_LOW'},
   ActivityHandling:{NO_INTERRUPTION:'NO_INTERRUPTION'},
   Deno:{env:{get:n=>({SUPABASE_URL:'https://test.invalid',SUPABASE_ANON_KEY:'public',SUPABASE_SERVICE_ROLE_KEY:'private',GEMINI_API_KEY:key})[n]},serve:fn=>handler=fn},
@@ -21,6 +23,11 @@ async function endpointChecks(){
     assert.equal(options.headers.authorization,'Bearer valid');
     assert.equal(options.headers.apikey,'public');
     return Response.json(memory);
+   }
+   if(String(url).endsWith('/buddy_journal_recap')){
+    const body=JSON.parse(options.body);
+    assert.equal(body.p_mark_heard,false,'Voice token creation must not mark journal updates heard prematurely');
+    return Response.json({character:'seraphina',entryDate:'2026-12-23',recap:'Canon (2026-12-23): Recent: [12-23*NEW] Potted rosemary. Open: Mend kyusu teapot.',openingDate:'2026-12-23',openingHeadline:'Potted rosemary',openingMatchTerms:['rosemary','potted']});
    }
    if(String(url).endsWith('/user'))return new Response(JSON.stringify({id:'user-one',is_anonymous:anonymous}),{status:authStatus});
    return Response.json(quotaOK?{allowed:true}:{allowed:false,retry_after:456});
@@ -42,7 +49,7 @@ async function endpointChecks(){
  authStatus=200;
  anonymous=true;assert.equal((await request({character:'seraphina'})).status,403);anonymous=false;
  assert.equal((await request({character:'unknown'})).status,400);
- assert.equal((await request({character:'seraphina',extra:'x'.repeat(1200)})).status,413);
+ assert.equal((await request({character:'seraphina',extra:'x'.repeat(1500)})).status,413);
  key=undefined;assert.equal((await request({character:'seraphina'})).status,503);key='server-test-key';
  quotaOK=false;
  const limited=await request({character:'seraphina'});
@@ -93,6 +100,16 @@ async function endpointChecks(){
   assert.equal(cue.parametersJsonSchema.properties.expression.enum.includes('blush'),character!=='demon_queen');
   assert.equal((await request({character,motionVersion:4})).status,200);
   const [reaction, action] = providerConfig.liveConnectConstraints.config.tools[0].functionDeclarations;
+  const performance = providerConfig.liveConnectConstraints.config.systemInstruction;
+  const [delivery, expression, gesture] = {
+    seraphina: [/full, warm laugh/, 'laugh', 'chuckle'],
+    gothic_red: [/high-pitched squeal/, 'surprised', 'victory'],
+    demon_queen: [/low, wicked laugh/, 'mad', 'regal_lift']
+  }[character];
+  assert.match(performance, delivery);
+  assert.match(performance, /Keep your Japanese accent/);
+  assert(reaction.parametersJsonSchema.properties.expression.enum.includes(expression));
+  assert(reaction.parametersJsonSchema.properties.action.enum.includes(gesture));
   assert(!reaction.parametersJsonSchema.properties.action.enum.includes('jump'));
   assert.equal(action.name,'request_avatar_motion');
   assert.equal(action.behavior,'BLOCKING');
@@ -127,6 +144,19 @@ async function endpointChecks(){
  memory = [];
  await request({character:'gothic_red'});
  assert.doesNotMatch(providerConfig.liveConnectConstraints.config.systemInstruction,/Learning Blender/);
+ const jStart=await request({character:'seraphina',motionVersion:4,journalVersion:1});
+ assert.equal(jStart.status,200);
+ assert.match(providerConfig.liveConnectConstraints.config.systemInstruction,/Mend kyusu teapot/);
+ assert.ok(providerConfig.liveConnectConstraints.config.outputAudioTranscription,'Output transcription needed for playback-confirmed heard tracking');
+ const jStartJson=await jStart.json();
+ assert.equal(jStartJson.journalOpening.entryDate,'2026-12-23');
+ assert.ok(providerConfig.liveConnectConstraints.config.tools[0].functionDeclarations.some(t=>t.name==='lookup_character_journal'&&t.behavior==='BLOCKING'));
+ const jResume=await request({character:'seraphina',motionVersion:4,journalVersion:1,resumptionHandle:'resume-123'});
+ assert.equal(jResume.status,200);
+ assert.doesNotMatch(providerConfig.liveConnectConstraints.config.systemInstruction,/Mend kyusu teapot/);
+ const jReconnect=await request({character:'seraphina',motionVersion:4,journalVersion:1,journalReconnect:true});
+ assert.equal(jReconnect.status,200);
+ assert.doesNotMatch(providerConfig.liveConnectConstraints.config.systemInstruction,/Mend kyusu teapot/);
  assert.equal((await handler(new Request('https://test.invalid',{method:'OPTIONS'}))).status,204);
  providerStatus=429;
  const providerLimit=await request({character:'seraphina'});
@@ -258,12 +288,16 @@ async function voiceAuthRefreshChecks(){
 async function audioAndCallChecks(){
  let tracksStopped=0,playbackStopped=0,socket,clock=0,voiceListener,permission='prompt';
  let capture,releaseMotion,stallMotion=false,micRequests=0,releaseMicrophone;
- const timers=new Map(),tokenRequests=[],avatarCues=[],listeningCues=[],audioStarts=[];
+ const timers=new Map(),tokenRequests=[],avatarCues=[],listeningCues=[],audioStarts=[],markHeardCalls=[];
  const track={enabled:true,readyState:'live',addEventListener(){},stop(){tracksStopped++;}},stream={getTracks:()=>[track],getAudioTracks:()=>[track]};
  let audio, lastSource;
  class AudioContext{constructor(){audio=this;this.state='running';this.sampleRate=16000;this.currentTime=0;this.destination={};this.audioWorklet={addModule:async()=>{}};}
   async resume(){} async close(){}createMediaStreamSource(){return{connect(){},disconnect(){}};}createBuffer(){return{copyToChannel(){},duration:0.02};}
-  createAnalyser(){return{connect(){},getFloatTimeDomainData(){}};}
+  createAnalyser(){return{connect:node=>{this.playback=node;},getFloatTimeDomainData(){}};}
+  createDynamicsCompressor(){
+   const node={threshold:{},knee:{},ratio:{},attack:{},release:{},connect:output=>{node.output=output;}};
+   return node;
+  }
   createBufferSource(){return lastSource={connect(){},disconnect(){},start(when){audioStarts.push(when);},stop(){playbackStopped++;}};}}
  class WebSocket{static OPEN=1;constructor(url){socket=this;this.url=url;this.readyState=1;this.bufferedAmount=0;this.sent=[];}send(s){this.sent.push(JSON.parse(s));}close(){this.readyState=3;}}
  const context={window:{addEventListener(){}},navigator:{permissions:{query:async()=>({state:'prompt'})},mediaDevices:{getUserMedia:async()=>{
@@ -272,7 +306,7 @@ async function audioAndCallChecks(){
   if(permission!=='granted')throw Object.assign(Error('Microphone denied'),{name:'NotAllowedError'});
   return stream;
  }}},AudioContext,AudioWorkletNode:class{constructor(){this.port={};capture=this;}connect(){}disconnect(){}},WebSocket,
-  chrome:{runtime:{id:'test',onMessage:{addListener(fn){voiceListener=fn;}},getURL:p=>'chrome-extension://test/'+p,sendMessage:async m=>m.type==='CLOUD_STATUS'?{ok:true,user:{email:'test'}}:{ok:true,token:'temporary',model:m.liveModel,expiresAt:new Date(Date.now()+600000).toISOString()}}},
+  chrome:{runtime:{id:'test',onMessage:{addListener(fn){voiceListener=fn;}},getURL:p=>'chrome-extension://test/'+p,sendMessage:async m=>m.type==='CLOUD_STATUS'?{ok:true,user:{email:'test'}}:{ok:true,token:'temporary',model:m.liveModel,expiresAt:new Date(Date.now()+600000).toISOString(),journalOpening:!m.journalReconnect?{entryDate:'2026-12-14',headline:'Ginger oolong',matchTerms:['ginger','oolong']}:undefined}}},
   setTimeout:(fn,delay)=>{const id=++clock;timers.set(id,{fn,delay});return id;},
   clearTimeout:id=>timers.delete(id),setInterval:()=>++clock,clearInterval(){},Date,JSON,Math,Number,Float32Array,Uint8Array,DataView,Set,Promise,encodeURIComponent,
   btoa:s=>Buffer.from(s,'binary').toString('base64'),atob:s=>Buffer.from(s,'base64').toString('binary')};
@@ -280,6 +314,9 @@ async function audioAndCallChecks(){
  const runtimeMessage=context.chrome.runtime.sendMessage;
  context.chrome.runtime.sendMessage=async msg=>{
   if(msg.type==='CLOUD_VOICE_TOKEN')tokenRequests.push(msg);
+  if(msg.type==='WAIFU_LOOKUP_JOURNAL')return {ok:true,match:{entryDate:'2026-12-02',headline:'Amber camellia',detail:'Sprout by cistern.'}};
+  if(msg.type==='WAIFU_MARK_JOURNAL_HEARD'){markHeardCalls.push(msg);return {ok:true,marked:true};}
+  if(msg.type==='WAIFU_SAVE_MEMORY_NOTE')throw Error('Journal lookup must not use personal memory channel');
   if(msg.selectTarget)return {ok:true,tabId:42};
   if(msg.action || msg.expression)avatarCues.push(msg);
   if(msg.listening)listeningCues.push(msg);
@@ -305,12 +342,30 @@ async function audioAndCallChecks(){
  await new Promise(r=>setImmediate(r));
  assert(socket.url.includes('Constrained?access_token=temporary'));
  assert.equal(tokenRequests.at(-1).liveModel,'gemini-live-1');
+ assert.equal(audio.playback.output,audio.destination);
+ assert(audio.playback.threshold.value<0 && audio.playback.ratio.value>1);
+ assert.equal(tokenRequests.at(-1).journalVersion,1);
+ assert.equal(tokenRequests.at(-1).journalReconnect,false);
  socket.onopen();assert.equal(socket.sent[0].setup.model,'models/gemini-live-1');
  assert.deepEqual(socket.sent[0].setup.inputAudioTranscription,{});
  const receive=async body=>{socket.onmessage({data:JSON.stringify(body)});await new Promise(r=>setImmediate(r));};
  await receive({setupComplete:{}});assert.equal(command('status').state,'on');
  assert.match(socket.sent[1].clientContent.turns[0].parts[0].text,/puny mortal/);
  assert.equal(socket.sent[1].clientContent.turnComplete,true);
+ // 1) Greeting skips the journal story -> must NOT mark heard even after playback
+ await receive({serverContent:{outputTranscription:{text:'Speak, puny mortal. What is your business?'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:codec.encodePCM(new Float32Array(480))}}]}}});
+ await receive({serverContent:{turnComplete:true}});
+ lastSource.onended();
+ await new Promise(r=>setImmediate(r));
+ assert.equal(markHeardCalls.length,0,'Greeting that skipped story must not mark journal heard');
+ // 2) Spoken story plays to completion -> marks heard ONCE
+ await receive({serverContent:{outputTranscription:{text:'Earlier I tested a ginger oolong blend in the garden.'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:codec.encodePCM(new Float32Array(480))}}]}}});
+ await receive({serverContent:{turnComplete:true}});
+ lastSource.onended();
+ await new Promise(r=>setImmediate(r));
+ assert.equal(markHeardCalls.length,1,'Confirmed playback of shared story marks journal heard once');
+ assert.equal(markHeardCalls[0].entryDate,'2026-12-14');
+ audio.currentTime=.08;
  assert([...timers.values()].some(timer=>timer.delay>550000&&timer.delay<556000),'Renew before token expiry');
  let motionId = 0;
  const callMotion=async action=>{
@@ -389,7 +444,7 @@ async function audioAndCallChecks(){
  assert.equal(avatarCues[0].expression,'smirk');
  assert.equal(avatarCues[0].action,'nod');
  lastSource.onended();
- audio.currentTime=.035;
+ audio.currentTime=.12;
  await receive({serverContent:{turnComplete:true}});
  avatarCues.length=0;
  await receive({toolCall:{functionCalls:[{id:'face',name:'perform_companion_cue',args:{action:'tilt',expression:'proud'}}]}});
@@ -478,12 +533,16 @@ async function audioAndCallChecks(){
  await new Promise(r=>setImmediate(r));
  assert.notEqual(socket,previousSocket);
  assert.equal(tokenRequests.at(-1).resumptionHandle,'resume-test');
+ assert.equal(tokenRequests.at(-1).journalReconnect,true);
  assert.equal(tokenRequests.at(-1).liveModel,'gemini-live-1');
  assert.equal(tokenRequests.at(-1).motionVersion,4);
  assert.equal(command('status').state,'reconnecting');
  assert.equal(micRequests,2,'A network reconnect must not request microphone permission');
  await receive({setupComplete:{}});
  assert(!socket.sent.some(packet=>packet.clientContent),'A reconnect must not greet again');
+ await receive({toolCall:{functionCalls:[{id:'jlook-1',name:'lookup_character_journal',args:{query:'amber camellia'}}]}});
+ assert.equal(socket.sent.at(-1).toolResponse.functionResponses[0].name,'lookup_character_journal');
+ assert.equal(socket.sent.at(-1).toolResponse.functionResponses[0].response.match.entryDate,'2026-12-02');
  await receive({sessionResumptionUpdate:{resumable:true,newHandle:'go-away-test'}});
  const rolling=socket;
  audio.currentTime=10;
@@ -502,6 +561,22 @@ async function audioAndCallChecks(){
  await new Promise(r=>setImmediate(r));
  assert.equal(tokenRequests.at(-1).resumptionHandle,null,'An invalid connection must retry with a fresh Gemini session');
  assert.equal(command('stop').state,'off');assert.equal(tracksStopped,1);assert.equal(socket.readyState,3);
+ // 3) Fresh call whose connection drops before playback completes -> must NOT mark heard
+ markHeardCalls.length=0;
+ voiceListener({type:'WAIFU_OFFSCREEN_VOICE',action:'start',intentId:'call-drop-test',character:'seraphina'},{id:'test'},()=>{});
+ await new Promise(r=>setImmediate(r));
+ releaseMicrophone();
+ await new Promise(r=>setImmediate(r));
+ socket.onopen();
+ await receive({setupComplete:{}});
+ await receive({serverContent:{outputTranscription:{text:'Earlier I tested a ginger oolong blend.'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:codec.encodePCM(new Float32Array(480))}}]}}});
+ const droppedBeforePlay=lastSource;
+ socket.close();
+ socket.onclose({code:1006});
+ droppedBeforePlay.onended();
+ await new Promise(r=>setImmediate(r));
+ assert.equal(markHeardCalls.length,0,'Dropped call before live playback must not mark journal heard');
+ voiceListener({type:'WAIFU_OFFSCREEN_VOICE',action:'stop',intentId:'call-drop-test',character:'seraphina'},{id:'test'},()=>{});
 }
 
 (async()=>{await endpointChecks();await backgroundVoiceChecks();await voiceAuthRefreshChecks();await audioAndCallChecks();console.log('Voice checks passed: background start/stop, permission recovery, auth refresh, model lock, auth/quota rejection, PCM playback, interruption and microphone cleanup.');})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -22,3 +22,7 @@ verify_jwt = false
 [functions.buddy-text]
 # Authenticated in the function before allocating the daily quota.
 verify_jwt = false
+
+[functions.buddy-journal]
+# Generation uses X-Journal-Secret (or service role); lookup validates the user's bearer JWT.
+verify_jwt = false

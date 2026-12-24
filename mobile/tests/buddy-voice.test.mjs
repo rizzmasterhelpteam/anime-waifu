@@ -4,9 +4,12 @@ import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../../supabase/functions/companion-voice/index.ts',import.meta.url),'utf8').replace(/^import[^\n]+\n/,'');
+const source = readFileSync(new URL('../../supabase/functions/companion-voice/index.ts',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'');
+const journalSource = readFileSync(new URL('../../supabase/functions/_shared/character-journal.ts',import.meta.url),'utf8').replace(/^export /gm,'');
+const journalMod = {};
+vm.runInNewContext(transformSync(journalSource,{loader:'ts',target:'es2022'}).code,journalMod);
 async function start(overrides={},denied=false) {
-  let serve,config,lookup;
+  let serve,config,lookup,journalLookup;
   class Provider {
     authTokens={create: async opts=>{
       config=opts.config.liveConnectConstraints.config;
@@ -14,7 +17,8 @@ async function start(overrides={},denied=false) {
     }};
   }
   vm.runInNewContext(transformSync(source,{loader:'ts',target:'es2022'}).code,{
-    crypto,Request,Response,Headers,TextDecoder,URL,AbortSignal,
+    crypto,Request,Response,Headers,TextDecoder,TextEncoder,URL,AbortSignal,
+    buildJournalVoiceBlock:journalMod.buildJournalVoiceBlock,
     GoogleGenAI:Provider,ActivityHandling:{},Behavior:{BLOCKING:'BLOCKING'},Modality:{},StartSensitivity:{},EndSensitivity:{},
     Deno:{serve:fn=>serve=fn,env:{get:()=> 'https://test.invalid'}},
     fetch:async (url,options)=>{
@@ -24,13 +28,17 @@ async function start(overrides={},denied=false) {
         lookup=JSON.parse(options.body);
         return Response.json(denied?{denied}:{openingId:'x',recap:[{id:'x',note:'Waltz practice'}]});
       }
+      if(url.endsWith('/buddy_journal_recap')){
+        journalLookup=JSON.parse(options.body);
+        return Response.json({character:'seraphina',entryDate:'2026-12-23',recap:'Canon (2026-12-23): Recent: [12-23*NEW] Saved camellia. Open: Mend kyusu teapot.',openingDate:'2026-12-23',openingHeadline:'Saved camellia',openingMatchTerms:['camellia','kyusu']});
+      }
       throw Error('Unexpected fetch');
     }
   });
   const response=await serve(new Request('https://test.invalid',{method:'POST',headers:{Authorization:'Bearer test'},body:JSON.stringify({
     character:'seraphina',memoryVersion:2,memoryEnabled:true,memoryNotes:true,motionVersion:4,...overrides
   })}));
-  return {lookup,config,status:response.status};
+  return {lookup,journalLookup,config,status:response.status,body:await response.json()};
 }
 test('greeting receives the recap and scoped tools',async()=>{
   const {lookup,config,status}=await start();
@@ -60,4 +68,22 @@ test('reminders are an opt-in Android voice tool with the device time zone',asyn
   assert.ok(enabled.config.tools[0].functionDeclarations.some(t=>t.name==='schedule_reminder'&&t.behavior==='BLOCKING'));
   const disabled=await start({remindersEnabled:false});
   assert.ok(!disabled.config.tools[0].functionDeclarations.some(t=>t.name==='schedule_reminder'));
+});
+
+test('shared character journal loads read-only on voice start, skips reconnects, and stays independent of user memory',async()=>{
+  const fresh=await start({journalVersion:1,memoryEnabled:false});
+  assert.equal(fresh.status,200);
+  assert.equal(fresh.journalLookup.p_mark_heard,false);
+  assert.equal(fresh.body.journalOpening.entryDate,'2026-12-23');
+  assert.ok(fresh.config.outputAudioTranscription);
+  assert.match(fresh.config.systemInstruction,/Mend kyusu teapot/);
+  assert.match(fresh.config.systemInstruction,/grandmother Fumiko's tea shop/);
+  assert.doesNotMatch(fresh.config.systemInstruction,/You can improvise within that world/);
+  assert.ok(fresh.config.tools[0].functionDeclarations.some(t=>t.name==='lookup_character_journal'&&t.behavior==='BLOCKING'));
+  const resumed=await start({journalVersion:1,resumptionHandle:'handle-1'});
+  assert.equal(resumed.journalLookup,undefined);
+  assert.doesNotMatch(resumed.config.systemInstruction,/Mend kyusu teapot/);
+  const retried=await start({journalVersion:1,journalReconnect:true});
+  assert.equal(retried.journalLookup,undefined);
+  assert.doesNotMatch(retried.config.systemInstruction,/Mend kyusu teapot/);
 });

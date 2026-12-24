@@ -138,6 +138,26 @@ Deno.serve(async req=>{
       if(result.data.denied)return json({error:'Active membership required.'},403);
       return json({memoryVersion:2,...result.data});
     }
+    if(input.action==='journal'){
+      const {operation,character,payload}=input;
+      if(!['lookup','markHeard'].includes(operation) || !['seraphina','gothic_red','demon_queen'].includes(character))
+        return json({error:'Invalid journal request.'},400);
+      if(operation==='markHeard'){
+        const entryDate=typeof payload?.entryDate==='string'?payload.entryDate:'';
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(entryDate))return json({error:'Invalid entryDate.'},400);
+        const result=await db.rpc('buddy_journal_mark_heard',{p_user:data.user.id,p_character:character,p_entry_date:entryDate});
+        if(result.error)return json({error:'Journal is unavailable. Try again shortly.'},503);
+        if(result.data?.denied)return json({error:'This character is locked.'},403);
+        return json({journalVersion:1,marked:Boolean(result.data?.marked)});
+      }
+      const query=typeof payload?.query==='string'?payload.query.slice(0,100):'';
+      const result=await db.rpc('buddy_journal_lookup',{
+        p_user:data.user.id,p_character:character,p_query:query
+      });
+      if(result.error)return json({error:'Journal is unavailable. Try again shortly.'},503);
+      if(result.data?.denied)return json({error:'This character is locked.'},403);
+      return json({journalVersion:1,match:result.data?.match??null});
+    }
     if(input.action==='deleteAccount'){
       const deleted=await db.auth.admin.deleteUser(data.user.id);if(deleted.error)throw Error('Account deletion failed. Contact support.');return json({ok:true});
     }
