@@ -20,32 +20,74 @@ FPS, COUNT = 24, 240
 ASSETS = Path("assets/animations/seraphina")
 
 
-# Per-clip settings measured from front-facing poses on the Android canvas.
-# Width is relative to the crown-to-sole scale. Jaw heights are in the
-# registered 840 px stage and are measured before the vertical correction.
+# Stage width, horizontal scale relative to height, and the chin,
+# neckline and lower bodice seam before the vertical correction.
 FITS = {
-    "d115bbc7": (640, 1.20, 272),
-    "9035a471": (640, 1.20, 275),
-    "1cedf6d2": (720, 1.38, 248),
-    "af255d7f": (720, 1.42, 247),
+    "d115bbc7": (640, 1.20, (276, 330, 379)),
+    "9035a471": (640, 1.20, (275, 329, 378)),
+    "1cedf6d2": (720, 1.38, (232, 290, 339)),
+    "af255d7f": (720, 1.42, (231, 286, 334)),
 }
-IDLE_JAW = 318
+IDLE_ROWS = (322, 380, 434)
+# The outstretched hand limits centering in the source frame. After
+# fitting the dress we can recenter it without clipping the fingers.
+POST_FIT_X = {"1cedf6d2": -18}
 
-# Measured at the shoulder, waist, hip, lower dress and hem. The last
-# two values taper the correction into the ankles and soles.
-BODY_ROWS = (334, 390, 445, 525, 615, 714, 762, 792, 824)
+# Fixed head proportions measured against the original (v5) dance
+# frames. X and Y are relative to the crown-to-sole scale. A small
+# uniform zoom compensates for the dancer receding late in each video.
+# Clip: horizontal fit, vertical fit, start of recession, final zoom.
+HEAD_FIT = {
+    "d115bbc7": (1.20, 1.20, 170, 1.022),
+    "9035a471": (1.20, 1.20, 100, 1.042),
+    "1cedf6d2": (1.54, 1.43, 75, 1.025),
+    "af255d7f": (1.51, 1.45, 150, 1.018),
+}
+
+# Only the shoulders, bodice, waist, skirt and shoes use the body fit.
+BODY_ROWS = (350, 400, 457, 539, 624, 714, 762, 792, 824)
 BODY_WIDTH = {
-    "d115bbc7": (1, .91, .85, .84, .87, .85, .88, .95, .98),
-    "9035a471": (1, .93, .82, .82, .82, .77, .79, .93, .98),
-    "1cedf6d2": (1, .83, .77, .75, .74, .69, .72, .91, .98),
-    "af255d7f": (1, .85, .72, .68, .63, .60, .66, .86, .98),
+    "d115bbc7": (.98, .90, .86, .84, .87, .85, .88, .95, .98),
+    "9035a471": (.98, .90, .84, .82, .82, .77, .79, .93, .98),
+    "1cedf6d2": (.91, .78, .77, .75, .74, .69, .72, .91, .98),
+    "af255d7f": (.89, .75, .72, .68, .63, .60, .66, .86, .98),
+}
+FIT_REVISION = 8
+
+# Residual drift measured on clear poses, in 840 px stage coordinates.
+# Frame, bodice width adjustment, neckline Y
+# adjustment, seam Y adjustment. Interpolate through occluded poses and
+# turns rather than fitting to the silhouette of a hand or a strand of hair.
+CORRECTIONS = {
+    "d115bbc7": [(0, 2, -3, -1), (25, 0, -2, 0), (50, -4, -2, -1),
+                 (125, -4, -1, -1), (160, 0, 0, 0), (190, 1, 0, 1),
+                 (215, 1, 6, 3), (239, 0, 5, 9)],
+    "9035a471": [(0, 7, -3, 0), (34, 6, -3, 0), (68, 0, -3, -2),
+                 (95, -3, -2, -1), (125, -2, 2, 2), (180, -3, 6, 8),
+                 (239, -4, 8, 11)],
+    "1cedf6d2": [(0, 2, -1, -1), (38, -2, -1, -1), (70, -6, 0, -2),
+                 (103, 2, -5, -4), (125, 3, -3, -3), (162, -4, -1, -1),
+                 (207, -6, 2, -1), (239, -9, 5, 1)],
+    "af255d7f": [(0, 1, -3, -2), (48, 1, -1, 0), (95, 1, 0, 2),
+                 (136, 1, -2, 0), (177, 0, 0, 2), (239, 0, 2, 4)],
+}
+# Opening and closing offsets (head X, torso X) as the pose settles.
+HANDOFF = {
+    "d115bbc7": ((5, 2), (39, 7)),
+    "9035a471": ((4, -5), (11, -1)),
+    "1cedf6d2": ((5, -7), (2, 1)),
+    "af255d7f": ((6, -8), (32, -2)),
 }
 
 
-# Lower the high necklines with a small upper-torso shift. The face and
-# waist stay on the previous vertical fit.
-NECKLINE_SHIFT = {"1cedf6d2": 3, "af255d7f": 8}
-FIT_REVISION = 5
+def smoothstep(t):
+    t = np.clip(t, 0, 1)
+    return t*t*(3-2*t)
+
+
+def smooth_track(values, sigma):
+    return cv2.GaussianBlur(np.asarray(values, dtype=np.float32)[:, None],
+                            (1, 0), 0, sigmaY=sigma, borderType=cv2.BORDER_REPLICATE).ravel()
 
 
 def key_frame(rgb):
@@ -95,51 +137,92 @@ def opaque_bounds(image):
     return image.getchannel("A").point(lambda alpha: 255 if alpha >= 215 else 0).getbbox()
 
 
-def hip_center(image, box):
-    # Sample below the arms and loose hair. A median ignores thin train tips
-    # and retains the translation already present in the dance.
+def torso_center(image, box):
+    # Follow the dark dress through the waist. The outer silhouette here
+    # also contains light hair and hands, and the skirt flares on turns.
     left, top, right, bottom = box
     height = bottom - top
-    ys = np.round(top + height * np.linspace(.69, .75, 9)).astype(int)
-    alpha = np.asarray(image.getchannel("A"))
-    centers = []
-    for row in alpha[ys]:
-        opaque = np.flatnonzero(row > 215)
-        if opaque.size:
-            centers.append((opaque[0] + opaque[-1]) / 2)
-    return np.median(centers) if centers else (left + right) / 2
+    band = image.crop((left, top + round(.43 * height), right, top + round(.57 * height)))
+    pixels = np.asarray(band)
+    dress = (pixels[:, :, 1] < 95) & (pixels[:, :, 3] > 215)
+    xs = np.nonzero(dress)[1]
+    return left + np.median(xs) if xs.size else (left + right) / 2
 
 
-def body_lookups(clip, width):
+def vertical_lookup(clip, idle_top, idle_floor, rise, sole, sway, neck, seam):
+    # Map idle rows back to source rows. Smooth the slope changes at the
+    # landmarks without pinning the dancer to the same pose every frame.
+    target = np.array([idle_top, *IDLE_ROWS, idle_floor], dtype=float)
+    target[:4] += sway
+    target[2:4] += (neck, seam)
+    source = np.array([idle_top, *FITS[clip][2], idle_floor], dtype=float)
+    source[:4] += rise
+    source[-1] += sole
+    pad = 64
+    rows = np.arange(-pad, HEIGHT + pad)
+    segment = np.searchsorted(target, rows).clip(1, len(target) - 1) - 1
+    slope = np.diff(source) / np.diff(target)
+    mapped = source[segment] + (rows - target[segment]) * slope[segment]
+    return cv2.GaussianBlur(mapped[:, None], (1, 81), 0, sigmaY=12)[pad:-pad, 0]
+
+
+def body_profile(clip):
     rows = np.arange(HEIGHT)
     keys = np.asarray(BODY_ROWS)
     gains = 1 - np.asarray(BODY_WIDTH[clip])
     segments = np.searchsorted(keys, rows, side="right").clip(1, len(keys)-1)
     before, after = keys[segments-1], keys[segments]
-    t = np.clip((rows-before)/(after-before), 0, 1)
-    t = t*t*(3-2*t)
-    gain = gains[segments-1]*(1-t) + gains[segments]*t
-    if clip == "1cedf6d2":
-        # Fade the extra face width into the neck, above the shoulder fit.
-        taper = np.clip((334 - rows) / 100, 0, 1)
-        gain -= .105 * taper*taper*(3-2*taper)
+    t = smoothstep((rows-before)/(after-before))
+    return gains[segments-1]*(1-t) + gains[segments]*t
+
+
+def body_map_at(profile, center, width, sway, chest_width, torso_x):
+    rows = np.arange(HEIGHT) - sway
+    gain = np.interp(rows, np.arange(HEIGHT), profile)
+    chest = smoothstep((rows - 325) / 60) * (1 - smoothstep((rows - 416) / 57))
+    # Width changes are shared between the two edges of each region.
+    gain -= chest * chest_width / 120
+    dx = torso_x * (1 - smoothstep((rows - 457) / 280))
     # Compress the central silhouette, tapering to translation toward the
     # hands. The monotonic mapping preserves contour and arm length there.
     source_x = np.arange(-width, width + 1)
     falloff = 112 * np.tanh(source_x / 112)
+    x = np.arange(width) - center
     return np.stack([
-        np.interp(source_x, source_x - amount * falloff, source_x)
-        for amount in gain
-    ]).astype(np.float32)
+        np.interp(x - shift, source_x - amount * falloff, source_x)
+        for amount, shift in zip(gain, dx)
+    ]).astype(np.float32) + center
 
 
-def body_map_at(lookup, center, width):
-    integer = int(center)
-    fraction = center - integer
-    start = width - integer
-    at_floor = lookup[:, start:start + width] + integer
-    at_ceil = lookup[:, start-1:start + width-1] + integer + 1
-    return (at_floor * (1 - fraction) + at_ceil * fraction).astype(np.float32)
+def register_head(clip, index, width_ratio, idle_top, rise, sway, head_x, pivot, body_x, body_y):
+    # Use a single affine transform for the whole face, including the
+    # jaw. Never let a waist measurement, a hand or a moving shoulder
+    # change the distance between the eyes relative to the mouth.
+    sx, sy, start, end_zoom = HEAD_FIT[clip]
+    zoom = 1 + (end_zoom - 1) * smoothstep((index - start) / (COUNT - 1 - start))
+    jaw = IDLE_ROWS[0]
+    source_mid = (idle_top + FITS[clip][2][0]) / 2 + rise
+    target_mid = (idle_top + jaw) / 2 + sway
+    if clip == "9035a471":
+        # Keep the crown near the idle height during the closing zoom.
+        target_mid += (zoom - 1) * 96
+    rows = np.arange(HEIGHT) - sway
+    face_y = source_mid + (np.arange(HEIGHT) - target_mid) / (sy * zoom)
+    face_x = pivot + (np.arange(body_x.shape[1]) - pivot - head_x) * width_ratio / (sx * zoom)
+
+    # Join coordinates, not images. Allow a longer transition in the
+    # outer hair to avoid kinks when the head is offset from the torso.
+    blend_y = smoothstep((rows - jaw - 6) / 48)
+    blend_x = smoothstep((rows[:, None] - jaw - 6) /
+                         (54 + 96 * smoothstep((abs(face_x - pivot) - 65) / 95)))
+    if clip == "1cedf6d2":
+        # The extended hand crosses eye level. Keep the original arm
+        # fit outside the hair so the fingertips stay inside the stage.
+        arm = smoothstep((abs(np.arange(body_x.shape[1]) - pivot) - 205) / 130)
+        blend_x += (1 - blend_x) * arm
+    x = face_x + blend_x * (body_x - face_x)
+    y = face_y + blend_y * (body_y - face_y)
+    return x, np.broadcast_to(y[:, None], x.shape)
 
 
 def fit_clip(clip, paths, idle):
@@ -149,73 +232,67 @@ def fit_clip(clip, paths, idle):
         with Image.open(path) as frame:
             bounds = opaque_bounds(frame)
             boxes.append(bounds)
-            centers.append(hip_center(frame, bounds))
+            centers.append(torso_center(frame, bounds))
     bounds = np.array(boxes)
     left, top, right, bottom = bounds.T
     _, idle_top, _, idle_floor = opaque_bounds(idle)
 
-    # Use the typical crown and planted foot, leaving jumps in the footage.
+    # Use the typical crown and planted foot for the initial scale.
     floor = np.percentile(bottom, 85)
     crown = np.median(top)
     height = (idle_floor - idle_top) / (floor - crown)
-    center = np.median((left + right) / 2)
+    center = np.median(centers)
     span = right.max() - left.min()
-    stage_width, width_ratio, jaw = FITS[clip]
+    stage_width, width_ratio, _ = FITS[clip]
     width = min(height * width_ratio, (stage_width - 16) / span)
-    offset_x = float(np.clip(stage_width / 2 - center * width,
+    idle_center = torso_center(idle, opaque_bounds(idle))
+    offset_x = float(np.clip(idle_center - center * width,
                              8 - left.min() * width, stage_width - 8 - right.max() * width))
     offset_y = idle_floor - floor * height
-    matrix = (1 / width, 0, -offset_x / width, 0, 1 / height, -offset_y / height)
-    # Match the jaw-to-sole distribution as well as the total height. Use
-    # one smooth vertical curve per video, independent of the pose. Keep
-    # the crown and sole fixed and spread the correction across the neck
-    # and shoulders so there is no visible seam.
-    def hinge(y):
-        u = np.clip((y - jaw + 45) / 90, 0, 1)
-        return 90 * (u ** 3 - .5 * u ** 4) + np.maximum(y - jaw - 45, 0)
+    # Follow the source motion before changing proportions. Otherwise the
+    # chest moves into the waist correction during a dip. Smooth the floor
+    # independently so a single lifted shoe cannot rescale the upper body.
+    rise = smooth_track((top - crown) * height, 1.25)
+    sole = smooth_track((bottom - floor) * height, 2.5)
+    centers = smooth_track(centers, 1.8) * width + offset_x
+    keys = np.array(CORRECTIONS[clip]).T
+    tracks = [smooth_track(np.interp(np.arange(COUNT), keys[0], v), 2) for v in keys[1:]]
+    profile = body_profile(clip)
+    shift = POST_FIT_X.get(clip, 0)
 
-    def adjustment(y):
-        return (y - idle_top) - hinge(y) * (idle_floor - idle_top) / hinge(idle_floor)
+    def maps(index):
+        edge = min(index, COUNT - 1 - index)
+        hold = 1 - smoothstep(edge / 15)
+        head_x, torso_x = np.array(HANDOFF[clip][int(index >= COUNT // 2)]) * hold
+        chest_width, neck, seam = (v[index] for v in tracks)
+        sway = (1 - hold) * 11 * np.tanh(rise[index] / 18)
+        rows = vertical_lookup(clip, idle_top, idle_floor, rise[index], sole[index], sway, neck, seam)
+        body_x = body_map_at(profile, centers[index] + shift, stage_width, sway, chest_width, torso_x)
+        map_x, map_y = register_head(clip, index, width / height, idle_top, rise[index], sway,
+                                     head_x, stage_width / 2, body_x, rows)
+        map_x -= shift
+        # Sample the original once, in premultiplied color, including the
+        # initial affine fit. This keeps fine lines crisp on small screens.
+        return ((map_x - offset_x) / width).astype(np.float32), ((map_y - offset_y) / height).astype(np.float32)
 
-    y = np.arange(-160, HEIGHT + 160)
-    output_y = y + (IDLE_JAW - jaw) * adjustment(y) / adjustment(jaw)
-    shoulder_zone = np.clip((output_y - 322) / 65, 0, 1)
-    shoulder_zone *= np.clip((472 - output_y) / 85, 0, 1)
-    shoulder_zone = shoulder_zone**2 * (3 - 2*shoulder_zone)
-    output_y += NECKLINE_SHIFT.get(clip, 0) * shoulder_zone
-    row_lookup = np.interp(np.arange(HEIGHT), output_y, y)
-    map_y = np.broadcast_to(row_lookup.astype(np.float32)[:, None], (HEIGHT, stage_width)).copy()
-    # Smooth the reference over a few source frames so the preserved
-    # body translation does not inherit noise from folds in the dress.
-    centers = cv2.GaussianBlur(np.asarray(centers, dtype=np.float32)[:, None],
-                               (1, 9), 0, sigmaY=1.8).ravel()
-    centers = np.clip(centers * width + offset_x, 24, stage_width-24)
-    return matrix, (map_y, body_lookups(clip, stage_width), centers), [round(width / height, 4), round(height, 4)]
+    return maps, [round(width / height, 4), round(height, 4)]
 
 
-def render_frames(paths, idle, matrix, clip_maps):
-    # Keep one fit profile through the clip and carry its center with the
-    # dancer. A short dissolve hands off to the exact idle drawing.
-    idle_premultiplied = idle.convert("RGBa")
-    map_y, body_lookup, centers = clip_maps
+def render_frames(paths, idle, maps):
+    # One complete pose per frame. Dissolving unmatched arm positions
+    # produced double outlines, especially in the closing hands-up poses.
     for index, path in enumerate(paths):
         edge = min(index, COUNT - 1 - index)
         if edge == 0:
             yield idle
             continue
+        map_x, map_y = maps(index)
         with Image.open(path) as frame:
-            cel = frame.transform(idle.size, Image.Transform.AFFINE,
-                                  matrix, Image.Resampling.BICUBIC)
-        map_x = body_map_at(body_lookup, centers[index], idle.width)
-        registered = cv2.remap(np.asarray(cel.convert("RGBa")), map_x, map_y, cv2.INTER_LINEAR)
+            registered = cv2.remap(np.asarray(frame.convert("RGBa")), map_x, map_y, cv2.INTER_CUBIC)
         cel = Image.fromarray(registered, "RGBa").convert("RGBA")
         outline = Image.new("RGBA", cel.size, "white")
         outline.putalpha(cel.getchannel("A").filter(ImageFilter.MaxFilter(5)))
         outline.alpha_composite(cel)
-        if edge < 4:
-            mix = edge / 4
-            mix = mix * mix * (3 - 2 * mix)
-            outline = Image.blend(idle_premultiplied, outline.convert("RGBa"), mix).convert("RGBA")
         yield outline
 
 
@@ -233,8 +310,8 @@ def pack(clip, paths, cache, output):
     width = FITS[clip][0]
     columns, frames_per_page = (3, 6) if width == 640 else (2, 4)
     idle = idle_frame(width)
-    matrix, clip_maps, scale = fit_clip(clip, paths, idle)
-    for index, cel in enumerate(render_frames(paths, idle, matrix, clip_maps)):
+    maps, scale = fit_clip(clip, paths, idle)
+    for index, cel in enumerate(render_frames(paths, idle, maps)):
         alpha = np.asarray(cel.getchannel("A"))
         if np.count_nonzero(alpha > 200) < 28000 or np.any(alpha[:, [0,-1]] > 200) or np.any(alpha[[0,-1], :] > 200):
             raise ValueError(f"{clip} frame {index} is empty or clipped")

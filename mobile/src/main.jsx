@@ -38,7 +38,7 @@ import World from "./World";
 import "./styles.css";
 import "./commerce.css";
 import Onboarding from "./Onboarding";
-import Reminders from "./Reminders";
+import Reminders from "./Reminders.jsx";
 import Commerce, { ownsCharacter, plusSku, proSku, shopSkus } from "./Commerce";
 
 const website = "https://anime-waifu-tawny.vercel.app";

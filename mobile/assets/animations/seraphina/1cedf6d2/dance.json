@@ -7,7 +7,7 @@
   "frameCount": 240,
   "duration": 10.0,
   "artwork": "video-affine",
-  "fitVersion": 5,
+  "fitVersion": 8,
   "clipScale": [
     1.38,
     0.7596

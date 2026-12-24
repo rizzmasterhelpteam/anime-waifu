@@ -72,7 +72,7 @@ const instrument=`(()=>{
     const ok=D.__danceQAOriginal.call(this,ctx,behavior,now,x,y,w,h,()=>{painted=true;beforeDraw?.()},opaque,idle);
     if(q&&meta){q.fps=meta.fps;q.clipId=meta.id;q.source=meta.source;q.maxPages=Math.max(q.maxPages,this.pages.size);if(!ok)q.misses++;if(painted&&ok){const index=this.celIndex>=0?this.celIndex:Math.min(meta.frameCount-1,Math.max(0,Math.floor((now-behavior.start)*meta.fps/1000)));q.draws++;if(q.lastIndex!==index){q.frames.push([now,index]);q.lastIndex=index;
       const turnFrames = {"d115bbc7":[147,151,155],"9035a471":[106,110,114],
-        "1cedf6d2":[82,86,90],"af255d7f":[150,154,158]};
+        "1cedf6d2":[82,86,90,155,158],"af255d7f":[150,154,158]};
       if(q.snapshotIndices && !q.capturingClip) {
         q.capturingClip = meta.id;
         q.snapshotIndices.push(...(turnFrames[meta.id] ?? []));
@@ -121,7 +121,7 @@ async function measure(page, character, label, launch, resize=false) {
   await page.js(instrument);
   await page.js(`window.__danceQA={character:${JSON.stringify(character)},renders:0,draws:0,misses:0,frames:[],keys:{},maxPages:0,stageMin:1e9,stageMax:0,lastIndex:null,pixelAudit:true,pixelChecks:0,blankFrames:0}`);
   if (variants && character === 'seraphina' && !['shuffle-5','shuffle-6','shuffle-7','shuffle-8'].includes(label)) {
-    await page.js("window.__danceQASnapshots={}; __danceQA.snapshotIndices=[0,4,8,48,160,172,235,239]");
+    await page.js("window.__danceQASnapshots={}; __danceQA.snapshotIndices=[0,1,4,8,48,120,160,172,210,235,238,239]");
   }
   await launch();
   await page.wait(`window.__danceQAActor?.modelKey===${JSON.stringify(character)}&&__danceQAActor.behavior?.id==='dance'`);
@@ -188,7 +188,7 @@ try {
           return [manifest.artwork, manifest.fitVersion];
         }))`,
       );
-      assert.deepEqual(artwork, ids.map(() => ['video-affine', 5]), 'Missing original video dance atlas');
+      assert.deepEqual(artwork, ids.map(() => ['video-affine', 8]), 'Missing updated Seraphina dance fit');
     }
     await enter('Seraphina');
     const launch = async () => { await main.click('Activities'); await main.click('Dance'); };
