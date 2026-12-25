@@ -4,8 +4,8 @@ import {greeting, parseAnswers, questions} from "../../shared/onboarding.mjs";
 import {api} from "./platform";
 import "./onboarding.css";
 
-const room = "/worlds/seraphina.png";
-const sprite = "/assets/sprites/idle.png";
+const room = "/worlds/seraphina.webp";
+const sprite = "/assets/sprites/idle.webp";
 const atlas = "/assets/reaction-motion/seraphina/reaction-greeting.webp";
 const resumeKey = id => "buddy-quiz:" + id;
 const empty = () => ({step:0,answers:questions.map(()=>"")});
@@ -96,7 +96,7 @@ export default function Onboarding({userId, demo, onPlans, onExit, backSignal=0}
   }
 
   useEffect(()=>{
-    for(const src of [room,sprite,atlas,"/assets/sprites/wave.png","/assets/sprites/idle_blink.png"]){const image=new Image();image.src=src;}
+    for(const src of [room,sprite,atlas,"/assets/sprites/wave.webp","/assets/sprites/idle_blink.webp"]){const image=new Image();image.src=src;}
     return ()=>{
       generation.current++;
       stopAudio();

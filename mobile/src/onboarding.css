@@ -2,7 +2,7 @@
   color:#fff1fc;
   background:
     linear-gradient(172deg,#1b1024f0 6%,#30172cdc 64%,#271523ee),
-    url("/worlds/seraphina.png") center/cover fixed;
+    url("/worlds/seraphina.webp") center/cover fixed;
   min-height:100dvh;
 }
 .onboard { display:flex; flex-direction:column; }
@@ -23,10 +23,10 @@
 .onboard-portrait { width:auto; display:block; }
 .onboard-actions { padding:14px 20px calc(14px + env(safe-area-inset-bottom)); display:grid; gap:10px; }
 .onboard-choices { grid-template-columns: 1fr 1.6fr; }
-.onboard-room { background:linear-gradient(0deg,#251025 2%,transparent 36%),url("/worlds/seraphina.png") center/cover; }
+.onboard-room { background:linear-gradient(0deg,#251025 2%,transparent 36%),url("/worlds/seraphina.webp") center/cover; }
 .onboard-room header { background:#1a1227c8; }
 .onboard-stage { flex:1; display:grid; place-items:end center; min-height:190px; }
-.onboard-wave { width:auto; height:auto; background:center/contain no-repeat url("/assets/sprites/idle.png"); }
+.onboard-wave { width:auto; height:auto; background:center/contain no-repeat url("/assets/sprites/idle.webp"); }
 .onboard-wave.has-wave-frame { background:none; }
 .onboard-actions label { text-align:center; }
 .onboard-actions input { accent-color:#d59af2; }
@@ -95,7 +95,7 @@ textarea.onboard-input {resize:none;scroll-margin-bottom:20px;}
 .commerce-page.onboard-paywall {
   background:
     linear-gradient(180deg,#1c11253b 0%,#28132b45 29%,#32182ee8 59%,#2a1429ed 100%),
-    url("/worlds/seraphina.png") center top / cover no-repeat #28142a;
+    url("/worlds/seraphina.webp") center top / cover no-repeat #28142a;
 }
 .onboard-paywall .page-header {
   max-width: 448px;

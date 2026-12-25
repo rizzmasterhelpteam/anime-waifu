@@ -59,7 +59,7 @@ export default function World({
     if (!ready || !onRoomReady) return;
     let mounted = true;
     const backdrop = new Image();
-    backdrop.src = "/worlds/" + character.id + ".png";
+    backdrop.src = "/worlds/" + character.id + ".webp";
     backdrop.decode().catch(() => {}).then(() => {
       if (mounted) onRoomReady(true);
     });
@@ -705,7 +705,7 @@ export default function World({
   return (
     <section
       className="world"
-      style={{ backgroundImage: `url(/worlds/${character.id}.png)` }}
+      style={{ backgroundImage: `url(/worlds/${character.id}.webp)` }}
     >
       <header className="world-header">
         <button className="icon" aria-label="Choose character" onClick={onBack}>

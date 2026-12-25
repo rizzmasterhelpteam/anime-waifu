@@ -311,7 +311,7 @@ export async function loadRuntime() {
       document.head.append(script);
     });
   }
-  for (const path of ["reaction-poses.js", "touch-interactions.js", "touch-poses.js"]) {
+  for (const path of ["dance-video.js", "reaction-poses.js", "touch-interactions.js", "touch-poses.js"]) {
     await new Promise((resolve, reject) => {
       const script = document.createElement("script");
       script.src = "/" + path;

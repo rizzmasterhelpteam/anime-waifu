@@ -10,7 +10,7 @@
   const canvas = intro.querySelector('canvas');
   const ctx = canvas.getContext('2d');
   const sheet = new Image(), blink = new Image();
-  blink.src = '/assets/sprites/idle_blink.png';
+  blink.src = '/assets/sprites/idle_blink.webp';
   sheet.src = '/assets/reaction-motion/seraphina/reaction-greeting.webp';
   const frame = (n) => {
     ctx.clearRect(0, 0, 345, 450);

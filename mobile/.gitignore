@@ -2,6 +2,7 @@ node_modules/
 dist/
 public/assets/
 public/runtime/
+public/worlds/*.webp
 android/.gradle/
 android/build/
 android/app/build/

@@ -147,7 +147,7 @@ export default function Commerce({ screen, tab, onTab, characters, access, offer
           const owned = ownsCharacter(access, character.id);
           const sku = characterSkus[character.id];
           return <article className="commerce-card commerce-character" key={character.id}>
-            <div className="commerce-art" style={{ backgroundImage: "url(/worlds/" + character.id + ".png)" }}>
+            <div className="commerce-art" style={{ backgroundImage: "url(/worlds/" + character.id + ".webp)" }}>
               <img src={character.sprite} alt="" />
             </div>
             <div><strong>{character.name}</strong><small>{character.description}</small>

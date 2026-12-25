@@ -868,7 +868,7 @@ function Application() {
                     "character-card " +
                     (settings.character === c.id ? "selected" : "")
                   }
-                  style={{ backgroundImage: `url(/worlds/${c.id}.png)` }}
+                  style={{ backgroundImage: `url(/worlds/${c.id}.webp)` }}
                   onClick={() => preview || ownsCharacter(access, c.id) ? changeSettings({ character: c.id }) : openShop()}
                 >
                   <span>
@@ -984,7 +984,7 @@ function Application() {
         <section className="page">
           <Header title="Floating character" />
           <div className="page-body">
-            <div className="floating-preview" style={{backgroundImage:`url(/worlds/${character.id}.png)`, "--preview-size":`${settings.size}px`}}>
+            <div className="floating-preview" style={{backgroundImage:`url(/worlds/${character.id}.webp)`, "--preview-size":`${settings.size}px`}}>
               <img
                 src={character.sprite}
                 alt="Preview of the floating character"

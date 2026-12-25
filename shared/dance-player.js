@@ -54,7 +54,7 @@
   }
 
   async prepareClip(key, variant = ''){
-   if(this.model!==key||this.variant!==variant||!this.meta){
+   if(this.model!==key||this.variant!==variant||!this.meta||this.video){
     this.release();
     const generation=this.generation;
     this.model=key;
@@ -76,6 +76,12 @@
         pages.some(page => !page.startsWith(`assets/animations/${directory}/`))))) {
      throw Error('Invalid dance manifest');
     }
+    if(manifest.video){
+     if(manifest.video!==`assets/animations/${directory}/dance.bin`)throw Error('Invalid dance video');
+     const data=await resource(manifest.video);
+     if(generation!==this.generation)throw Error('Dance cancelled');
+     this.video=new root.MobileDanceVideo(manifest,data);
+    }
     this.meta=manifest;
    }
    this.wanted=new Set([0,1]);
@@ -90,7 +96,7 @@
   // and following pages ever need to be expanded to full-size bitmaps.
   prefetchPage(index){
    const path=this.meta?.pages[index];
-   if(!path||this.prefetch?.index===index||this.pending.has(index)||this.pages.has(index))return;
+   if(this.video||!path||this.prefetch?.index===index||this.pending.has(index)||this.pages.has(index))return;
    this.prefetch={index,bytes:resource(path).catch(()=>null)};
   }
   page(index){
@@ -101,9 +107,9 @@
    const cached=this.prefetch?.index===index?this.prefetch.bytes:null;
    if(cached)this.prefetch=null;
    const promise=(async()=>{
-    const buffer=(cached&&await cached)||await resource(path);
+    const buffer=this.video?null:(cached&&await cached)||await resource(path);
     if(generation!==this.generation||!this.wanted.has(index))return null;
-    const bitmap=await createImageBitmap(new Blob([buffer],{type:'image/webp'}));
+    const bitmap=this.video?await this.video.page(index):await createImageBitmap(new Blob([buffer],{type:'image/webp'}));
     if(generation!==this.generation||!this.wanted.has(index)){bitmap.close();return null;}
     this.pages.set(index,bitmap);
     return bitmap;
@@ -204,7 +210,7 @@
    ctx.save();ctx.globalAlpha=opaque?1:weight(elapsed,m.duration);ctx.drawImage(bitmap,slot%m.columns*m.width,Math.floor(slot/m.columns)*m.height,m.width,m.height,x,y,w,h);ctx.restore();return true;
   }
   invalidatePresentation(){this.presentation=null;}
-  release(){this.generation++;this.prefetch=null;for(const bitmap of this.pages.values())bitmap.close();this.pages.clear();this.pending.clear();this.meta=null;this.model=null;this.variant='';this.wanted=new Set([0,1]);this.cel=null;this.celIndex=-1;this.presentation=null;}
+  release(){this.generation++;this.video?.close();this.video=null;this.prefetch=null;for(const bitmap of this.pages.values())bitmap.close();this.pages.clear();this.pending.clear();this.meta=null;this.model=null;this.variant='';this.wanted=new Set([0,1]);this.cel=null;this.celIndex=-1;this.presentation=null;}
  }
  class SkeletonDance {
   constructor(){this.model=null;this.scene=null;this.generation=0;}

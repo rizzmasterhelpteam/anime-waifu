@@ -42,7 +42,7 @@
   box-shadow:0 0 2cqw white;border:2px solid white}
 #buddy-intro canvas {
   position:absolute; height:56%; width:auto; left:50%; translate:-50% 0; bottom:10%;
-  background:center/contain no-repeat url('/assets/sprites/idle.png');
+  background:center/contain no-repeat url('/assets/sprites/idle.webp');
   filter:drop-shadow(0 0 .5cqw white) drop-shadow(0 0 1.7cqw #ffd6ff);
   animation:rise .43s .54s both,float 2s .97s ease-in-out infinite alternate;
 }

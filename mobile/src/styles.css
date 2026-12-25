@@ -256,7 +256,7 @@ u {
 .welcome-art {
   height: 57dvh;
   min-height: 340px;
-  background: url("/worlds/seraphina.png") center 55% / cover;
+  background: url("/worlds/seraphina.webp") center 55% / cover;
   position: relative;
   overflow: hidden;
 }
@@ -314,7 +314,7 @@ u {
 .auth-art {
   height: 24dvh;
   min-height: 145px;
-  background: url("/worlds/seraphina.png") center 27% / cover;
+  background: url("/worlds/seraphina.webp") center 27% / cover;
 }
 .auth h1 {
   margin: 14px 0 24px;
@@ -388,7 +388,7 @@ textarea {
   display: flex;
   justify-content: center;
   overflow: hidden;
-  background: url("/worlds/seraphina.png") center 25% / cover;
+  background: url("/worlds/seraphina.webp") center 25% / cover;
   padding-top: 10px;
 }
 .trio-art img {
@@ -842,7 +842,7 @@ textarea {
   border-radius: 19px;
   position: relative;
   overflow: hidden;
-  background: url("/worlds/seraphina.png") center 30% / cover;
+  background: url("/worlds/seraphina.webp") center 30% / cover;
 }
 .floating-preview img {
   position: absolute;
