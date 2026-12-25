@@ -58,6 +58,26 @@
   }
 
   class MobileDanceVideo {
+    static async decodeMotion({ width, height }, { columns, count }, bytes) {
+      // Short gestures fit on one atlas page for reverse playback and lip sync.
+      const video = new MobileDanceVideo({
+        width, height, columns, fps: 24, frameCount: count, framesPerPage: count,
+      }, bytes);
+      try {
+        const page = await video.page(0);
+        try {
+          // Keep a CPU-backed copy after the decoder releases its WebGL context.
+          const surface = new OffscreenCanvas(page.width, page.height);
+          surface.getContext("2d", { willReadFrequently: true }).drawImage(page, 0, 0);
+          return surface.transferToImageBitmap();
+        } finally {
+          page.close();
+        }
+      } finally {
+        video.close();
+      }
+    }
+
     constructor(meta, bytes) {
       this.meta = meta;
       this.requests = new Map();

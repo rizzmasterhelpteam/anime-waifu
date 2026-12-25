@@ -45,7 +45,7 @@
  const requestOnly = new Set(["jump", "bow", "stretch", "wing_flare", "heart_pose", "dance", "garden", "walk", "staff_slam"]);
  const explicitExpressions = new Set(["neutral", "blush", "smile", "laugh", "shy", "mad", "pout", "surprised", "confused", "thinking", "wink", "eye_roll", "smirk", "proud", "embarrassed"]);
  const requestTool = "request_avatar_motion";
- const requestPrefix = /^(?:(?:hey|okay|ok)[,\s]+)?(?:(?:seraphina|crimson|demon queen)[,\s]+)?(?:(?:can|could|would|will) you\s+|(?:i want|i'd like) you to\s+)?(?:please[,\s]+)?/i;
+ const requestPrefix = /^(?:(?:hey|okay|ok)[,\s]+)?(?:(?:seraphina|crimson|riha|demon queen)[,\s]+)?(?:(?:can|could|would|will) you\s+|(?:i want|i'd like) you to\s+)?(?:please[,\s]+)?/i;
  const requestSuffix = /(?:[,\s]+(?:for me|please|once|a little|real quick|right now|now|for a second))+$/i;
 
  function negatesMotion(text) {

@@ -157,7 +157,9 @@
       const task=(async()=>{
         const r=await fetch(this.url(descriptor.path),{signal:AbortSignal.timeout(4000)});
         if(!r.ok)throw Error("Motion strip unavailable");
-        const image=await createImageBitmap(await r.blob());
+        const image = descriptor.video
+          ? await root.MobileDanceVideo.decodeMotion(this.meta, descriptor, await r.arrayBuffer())
+          : await createImageBitmap(await r.blob());
         if(this.destroyed){image.close();return null;}
         const {width:w,height:h}=this.meta;
         if(descriptor.count!==(descriptor.forward?17:13)||image.width!==w*descriptor.columns||image.height!==h*Math.ceil(descriptor.count/descriptor.columns)){

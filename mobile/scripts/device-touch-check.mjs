@@ -5,6 +5,7 @@ import {mkdir,writeFile} from "node:fs/promises";
 import path from "node:path";
 import {fileURLToPath} from "node:url";
 import assert from "node:assert/strict";
+import {characters as roster} from "../src/characters.js";
 const adb=path.join(process.env.LOCALAPPDATA,"Android/Sdk/platform-tools/adb.exe");
 const output=fileURLToPath(new URL("../qa/touch/device/",import.meta.url));await mkdir(output,{recursive:true});
 const shell=(...args)=>execFileSync(adb,args,{encoding:"utf8"}).trim();
@@ -23,7 +24,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitFor(expression,ms=12000){for(const end=Date.now()+ms;Date.now()<end;){if(await js(expression))return;await sleep(55);}throw Error(`Device wait timed out: ${expression}`);}
 async function click(text){assert(await js(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});if(!b||b.disabled)return false;b.click();return true})()`),`Missing button: ${text}`);}
 async function screenshot(name){await writeFile(path.join(output,name),execFileSync(adb,["exec-out","screencap","-p"],{maxBuffer:16*1024*1024}));}
-const characters=[["Seraphina","seraphina"],["Crimson","gothic_red"],["Demon Queen","demon_queen"]];
+const characters=roster.map(({name,id})=>[name,id]);
 const selectedCharacter=process.argv.find(arg=>arg.startsWith('--character='))?.split('=')[1];
 const checkedCharacters=selectedCharacter?characters.filter(([,id])=>id===selectedCharacter):characters;
 assert(checkedCharacters.length,'Unknown character for gesture check');

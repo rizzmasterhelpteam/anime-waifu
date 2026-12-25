@@ -6,7 +6,6 @@ import "./onboarding.css";
 
 const room = "/worlds/seraphina.webp";
 const sprite = "/assets/sprites/idle.webp";
-const atlas = "/assets/reaction-motion/seraphina/reaction-greeting.webp";
 const resumeKey = id => "buddy-quiz:" + id;
 const empty = () => ({step:0,answers:questions.map(()=>"")});
 
@@ -96,7 +95,7 @@ export default function Onboarding({userId, demo, onPlans, onExit, backSignal=0}
   }
 
   useEffect(()=>{
-    for(const src of [room,sprite,atlas,"/assets/sprites/wave.webp","/assets/sprites/idle_blink.webp"]){const image=new Image();image.src=src;}
+    for(const src of [room,sprite,"/assets/sprites/wave.webp","/assets/sprites/idle_blink.webp"]){const image=new Image();image.src=src;}
     return ()=>{
       generation.current++;
       stopAudio();

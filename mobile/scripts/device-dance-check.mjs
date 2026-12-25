@@ -5,6 +5,7 @@ import {mkdir, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
+import {characters} from '../src/characters.js';
 
 const adb = path.join(process.env.LOCALAPPDATA, 'Android/Sdk/platform-tools/adb.exe');
 const shell = (...args) => execFileSync(adb, args, {encoding:'utf8'}).trim();
@@ -220,7 +221,8 @@ try {
     await measure(main,'seraphina','resize-seraphina',launch,true);
     await measure(main,'seraphina','repeat-seraphina',launch);
   }
-  for(const [name,character] of (tailOnly||seraphinaOnly?[]:variants?[['Crimson','gothic_red'],['Demon Queen','demon_queen']]:stress?[['Crimson','gothic_red'],['Demon Queen','demon_queen']]:[['Seraphina','seraphina'],['Crimson','gothic_red'],['Demon Queen','demon_queen']])){
+  const targets = tailOnly || seraphinaOnly ? [] : characters.filter(c => !(variants || stress) || c.id !== 'seraphina');
+  for(const {name,id:character} of targets){
     if(modelsOnly && character==='demon_queen') break;
     await enter(name);
     await measure(main,character,character,async()=>{await main.click('Activities');await main.click('Dance');});

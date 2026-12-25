@@ -5,6 +5,7 @@ import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import assert from 'node:assert/strict';
+import {characters as roster} from '../src/characters.js';
 
 const adb=path.join(process.env.LOCALAPPDATA,'Android/Sdk/platform-tools/adb.exe');
 const shell=(...args)=>execFileSync(adb,args,{encoding:'utf8'}).trim(),sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -35,7 +36,7 @@ try{
       if(g){q.minH=Math.min(q.minH,g.h);q.maxH=Math.max(q.maxH,g.h);if(Math.abs(g.h-stage.height)>.01||Math.abs(g.x-stage.x)>.01||Math.abs(Math.abs(g.sx)-1)>.001||Math.abs(g.sy-1)>.001)q.positionErrors++;}
       if(q.draws&&q.draws%7===0&&q.lastAudit!==q.draws){q.lastAudit=q.draws;const probe=window.__motionProbe??=Object.assign(document.createElement('canvas'),{width:12,height:18});const c=probe.getContext('2d',{willReadFrequently:true});c.clearRect(0,0,12,18);c.drawImage(this.canvas,0,0,12,18);const bytes=c.getImageData(0,0,12,18).data;q.pixelChecks++;let opaque=false;for(let i=3;i<bytes.length;i+=4)if(bytes[i]>4){opaque=true;break;}if(!opaque)q.blank++;}
     }return r;};return true;})()`);
-  const characters=[['Seraphina','seraphina'],['Crimson','gothic_red'],['Demon Queen','demon_queen']];
+  const characters=roster.map(({name,id})=>[name,id]);
   async function enter(name,key){
     if(await js("!!document.querySelector('.world')"))await js("document.querySelector('[aria-label=\"Switch character\"]').click()");
     await waitFor("!!document.querySelector('.character-list')");

@@ -27,7 +27,7 @@ for (const file of [
   }
 }
 await mkdir(path.join(output, "assets"), { recursive: true });
-for (const dir of ["sprites", "animations"]) {
+for (const dir of ["sprites", "animations", "reaction-motion"]) {
   await rm(path.join(output, "assets", dir), { recursive: true, force: true });
 }
 await cp(path.join(compact, "sprites"), path.join(output, "assets/sprites"), { recursive: true });
@@ -35,13 +35,15 @@ await cp(path.join(compact, "worlds"), path.join(output, "worlds"), { recursive:
 await cp(path.join(repo, "assets/icons"), path.join(output, "assets/icons"), {
   recursive: true,
 });
-await cp(path.join(mobile, "assets/reactions"), path.join(output, "assets/reactions"), {
-  recursive: true,
-});
-await cp(path.join(mobile, "assets/touch-poses"), path.join(output, "assets/touch-poses"), {
-  recursive: true,
-});
-await cp(path.join(mobile, "assets/reaction-motion"), path.join(output, "assets/reaction-motion"), {recursive:true});
+for (const dir of ["reactions", "touch-poses"]) {
+  const target = path.join(output, "assets", dir);
+  await cp(path.join(mobile, "assets", dir), target, {
+    recursive: true,
+    filter: source => !source.endsWith(".webp"),
+  });
+  await cp(path.join(compact, dir), target, { recursive: true });
+}
+await cp(path.join(compact, "reaction-motion"), path.join(output, "assets/reaction-motion"), { recursive: true });
 await cp(path.join(mobile, "assets/paywall"), path.join(output, "assets/paywall"), { recursive: true });
 const animationRoot = path.join(mobile, "assets/animations");
 const seraphinaVariants = JSON.parse(await readFile(path.join(animationRoot, "seraphina/variants.json"), "utf8"));

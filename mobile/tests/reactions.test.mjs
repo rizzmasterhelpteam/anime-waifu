@@ -126,6 +126,8 @@ test("new spoken gestures work with the older provider tool schema and are chara
   const cue=(character,transcript)=>directCue({character,transcript,transcriptAt:Date.now()});
   assert.equal(cue("gothic_red","Can you clap your hands for me?").action,"clap");
   assert.equal(cue("demon_queen","Please slam your staff!").action,"staff_slam");
+  assert.equal(cue("demon_queen","Riha, please slam your staff!").action,"staff_slam");
+  assert.equal(cue("demon_queen","Demon Queen, please slam your staff!").action,"staff_slam");
   assert.equal(cue("demon_queen","Tap your foot").action,"impatient");
   assert.equal(cue("seraphina","Could you comfort me?").action,"reassure");
   assert.equal(cue("seraphina","clap your hands"),null);

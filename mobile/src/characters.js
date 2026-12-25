@@ -17,10 +17,10 @@ export const characters = [
   },
   {
     id: "demon_queen",
-    name: "Demon Queen",
-    description: "An audience with royalty",
+    name: "Riha",
+    description: "Demon Queen",
     sprite: "/assets/sprites/demon-queen/idle.webp",
-    greeting: "Speak, puny mortal.",
+    greeting: "I am Riha, the Demon Queen. Speak, puny mortal.",
     plant: "The garden obeys, puny mortal.",
   },
 ];

@@ -6,6 +6,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
+import {characters} from "../src/characters.js";
 
 const adb=path.join(process.env.LOCALAPPDATA,"Android/Sdk/platform-tools/adb.exe");
 const output=fileURLToPath(new URL("../qa/reactions/device/",import.meta.url));
@@ -28,7 +29,7 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function waitFor(expression,ms=12000){for(const end=Date.now()+ms;Date.now()<end;){if(await js(expression))return;await sleep(85);}throw Error(`Device wait timed out: ${expression}`);}
 async function click(text){assert(await js(`(()=>{const b=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)});if(!b||b.disabled)return false;b.click();return true})()`),`Missing button: ${text}`);}
 async function screenshot(file){const png=execFileSync(adb,["exec-out","screencap","-p"],{maxBuffer:16*1024*1024});await writeFile(path.join(output,file),png);}
-const names=["Seraphina","Crimson","Demon Queen"],keys=["seraphina","gothic_red","demon_queen"];
+const names=characters.map(c=>c.name),keys=characters.map(c=>c.id);
 const ids=["listen","laugh","shy","surprised","confused","upset","thinking","greeting","signature"];
 const results=[];
 const alignment=process.argv.includes("--alignment");
