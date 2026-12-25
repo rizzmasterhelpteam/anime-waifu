@@ -188,7 +188,7 @@ try {
           return [manifest.artwork, manifest.fitVersion];
         }))`,
       );
-      assert.deepEqual(artwork, ids.map(() => ['video-affine', 8]), 'Missing updated Seraphina dance fit');
+      assert.deepEqual(artwork, ids.map(() => ['video-affine', 10]), 'Missing updated Seraphina dance fit');
     }
     await enter('Seraphina');
     const launch = async () => { await main.click('Activities'); await main.click('Dance'); };

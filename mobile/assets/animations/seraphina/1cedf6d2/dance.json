@@ -7,10 +7,10 @@
   "frameCount": 240,
   "duration": 10.0,
   "artwork": "video-affine",
-  "fitVersion": 8,
+  "fitVersion": 10,
   "clipScale": [
-    1.38,
-    0.7596
+    1.075,
+    0.7605
   ],
   "columns": 2,
   "framesPerPage": 4,

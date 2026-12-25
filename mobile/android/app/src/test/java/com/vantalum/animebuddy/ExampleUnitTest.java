@@ -1,4 +1,4 @@
-package com.getcapacitor.myapp;
+package com.vantalum.animebuddy;
 
 import static org.junit.Assert.*;
 
