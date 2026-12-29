@@ -151,3 +151,18 @@ Deno.test("a fresh opening needs no tool and private checkpoints never reach the
   assert.equal(saved[0].summary,"Won a puzzle contest");
   assert.deepEqual(received[0].toolCall.functionCalls[0].args,{action:"nod"});
 });
+
+Deno.test("early cue results wait for Fish, and an already voiced cue never repeats speech", () => {
+  for (const spoke of [true,false]) {
+    const sent: any[] = [], received: any[] = [];
+    const b = bridge(session, x=>sent.push(x), x=>received.push(x));
+    const name = "perform_companion_cue";
+    b.fromProvider({type:"response.function_call_arguments.done",name,call_id:"q",arguments:'{"expression":"smile"}'});
+    b.fromApp({toolResponse:{functionResponses:[{id:"q",name,response:{queued:true}}]}});
+    assert.equal(sent.length,1);
+    if (spoke) b.fromProvider({type:"response.output_audio.delta",delta:"AAAA"});
+    b.fromProvider({type:"response.done",response:{status:"completed"}});
+    assert.equal(sent.filter(x=>x.type==="response.create").length,spoke ? 0 : 1);
+    assert.equal(received.some(x=>x.serverContent?.turnComplete),spoke);
+  }
+});

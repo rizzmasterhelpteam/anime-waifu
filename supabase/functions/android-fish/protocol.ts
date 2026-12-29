@@ -56,6 +56,16 @@ export function bridge(
   const content = (serverContent: object) => app({ serverContent });
   let opening = true;
   let called = false;
+  let spoke = false;
+  let onlyCues = true;
+  let continueWhenReady = false;
+  function continueReply() {
+    // A fast device can acknowledge the gesture before Fish finishes the
+    // tool turn. Starting another response then can break or repeat speech.
+    if (!continueWhenReady || pending.size) return;
+    continueWhenReady = false;
+    provider({ type: "response.create" });
+  }
   return {
     fromApp(frame: Record<string, any>) {
       const audio = frame.realtimeInput?.audio;
@@ -94,7 +104,7 @@ export function bridge(
             output: JSON.stringify(result.response ?? {}),
           },
         });
-        if (!pending.size) provider({ type: "response.create" });
+        continueReply();
       }
     },
     fromProvider(event: Record<string, any>) {
@@ -105,6 +115,7 @@ export function bridge(
         case "input_audio_buffer.speech_stopped":
           return app({ voiceActivity: { type: "ACTIVITY_END" } });
         case "response.output_audio.delta":
+          if (event.delta) spoke = true;
           return content({
             modelTurn: {
               parts: [{
@@ -132,6 +143,7 @@ export function bridge(
             delete args.cause;
             delete args.summary;
           }
+          if (name !== "perform_companion_cue") onlyCues = false;
           called = true;
           pending.set(id, name);
           app({
@@ -152,11 +164,17 @@ export function bridge(
           if (event.response?.status === "cancelled") {
             app({ toolCallCancellation: { ids: [...pending.keys()] } });
             pending.clear();
+            continueWhenReady = false;
             content({ interrupted: true, turnComplete: true });
-          } else if (!called && event.response?.output?.length !== 0) {
+          } else if (called && !(onlyCues && spoke)) {
+            continueWhenReady = true;
+            continueReply();
+          } else if (spoke || event.response?.output?.length !== 0) {
             content({ turnComplete: true });
           }
           called = false;
+          spoke = false;
+          onlyCues = true;
           break;
         case "error":
           throw Error("Realtime provider error");
