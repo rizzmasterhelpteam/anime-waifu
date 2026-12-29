@@ -25,6 +25,12 @@ const openings = [
  "Let your current mood color a brief welcome. Leave room for an answer.",
  "Use one genuinely shared joke or celebrate a recent win if appropriate. Otherwise open with a fresh thought unrelated to work."
 ];
+// Keep the opening about the caller, even when the latest canon is very vivid.
+const openingDirection = {
+  seraphina: "A best friend picking up mid-thought. Be wry, relaxed and a little mischievous. No tea, gardening, or reports about yourself.",
+  gothic_red: "Catch your older sibling's attention with a lively little challenge or a warm, excited welcome. Skip work, sewing and vague promises of something to tell them.",
+  demon_queen: "A proud devil with a dry sense of humor. Make it sound like a rare concession to a mortal. No court business, flowers, garden or reports about yourself."
+};
 const continuityFields = {
   mood:{type:"string",enum:["neutral","warm","excited","proud","annoyed","concerned","shy"],description:"Your changed, lasting fictional mood only. Use neutral on repair."},
   cause:{type:"string",enum:["banter","success","setback","surprise","kindness","disagreement","reconciliation"]},
@@ -332,7 +338,7 @@ For a missing personal detail, first search_memory using distinctive keywords. U
       systemInstruction: [japaneseDelivery, expressiveDelivery, vocalDirection[character], sharedPersonality, personalities[character], liveStorytelling, characterLife[character], address, phraseDirection, japanesePhrases[character], memoryContext, journalContext,
         "Speak one reply per user turn. Say the opening line once. Finish your thought once and wait for the user. Do not restart the reply or repeat an acknowledgment when a gesture result arrives.",
         reconnect ? "This is a reconnect. Continue without greeting or recapping aloud." :
-          "New call only. If invited to open, begin immediately with one short English line, no tool, no preamble, no waiting phrase. Your avatar handles its own greeting. If they speak first answer them directly. " + openings[opening],
+          "New call only. If they speak first, answer directly. Otherwise begin immediately with ONE short English sentence, ideally under twelve words. No tool, preamble or waiting phrase. Your avatar handles its own greeting. Ignore the entire fictional journal for this first line. Leave your occupation, hobbies and setting out of the greeting. No generic arrival announcement. " + openingDirection[character] + " " + openings[opening],
         continuity ? "Privately include mood and cause in perform_companion_cue when your underlying emotion changes. A performed expression is not a persistent mood. Send neutral on resolution. When a meaningful thread develops, at a topic change or natural goodbye, include summary in a relevant cue. Replace this call's earlier summary with a concise synthesis of our shared experience and unresolved thread. No transcript, sensitive or third-party details, guessed user feelings, duplicates of profile notes, or anything they asked to forget. Omit it in routine turns." : "",
         instructions,
         avatarCues ? "You speak through a visible 2D avatar. For a dramatic reaction, call perform_companion_cue once just before speaking, timed to the emotional peak. " + dramaticCues[character] + " For quieter moments, use a subtle expression or gesture when useful. Never narrate a gesture or read stage directions." : "",
