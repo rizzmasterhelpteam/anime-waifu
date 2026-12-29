@@ -118,7 +118,10 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
     }
   }
   function tick(journalOpening?: object) {
-    if (ready && Date.now() - lastInput > 20000) return stop(4012);
+    if (ready && Date.now() - lastInput > 20000) {
+      stage = "client_timeout";
+      return stop(4012);
+    }
     metering = true;
     inFlight = (async () => {
       const at = Date.now();
@@ -154,7 +157,10 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
       if (error instanceof Busy) {
         metering = false;
         stop(4009);
-      } else stop(4012);
+      } else {
+        stage = "meter_unavailable";
+        stop(4012);
+      }
     });
   }
   async function open(frame: Record<string, any>) {
@@ -168,8 +174,9 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
       body: JSON.stringify(frame.options),
     });
     const result = await backend.authorize(request);
-    if (closed) return;
-    if (!result.ok) {
+    if (closed || !result.ok) {
+      await result.body?.cancel();
+      if (closed) return;
       return stop(
         result.status === 429 ? 4004 : result.status < 500 ? 4003 : 4010,
       );
@@ -177,6 +184,7 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
     if (!key) return stop(4010);
     const session = await result.json();
     user = session.userId;
+    if (closed) return;
     adapter = bridge(session, (data) => upstream?.send(JSON.stringify(data)), send);
     stage = "access";
     call = await leaseId(proof);
@@ -218,11 +226,24 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
         stop(4010);
       });
     });
-    peer.on("close", () => stop(4010));
+    // A scheduled session rotation should keep the selected Fish voice.
+    peer.on("close", (code: number, reason: Uint8Array) => {
+      const cause = new TextDecoder().decode(reason);
+      if (ready && (code === 1000 || code === 1012 || cause === "reservation_expired")) {
+        stage = "provider_renew";
+        return stop(4012);
+      }
+      stop(4010);
+    });
     peer.on("message", (raw: { toString(): string }) => {
       if (closed) return;
       try {
         const event = JSON.parse(raw.toString());
+        if (ready && event.type === "error" &&
+          ["max_session_duration", "reservation_expired", "server_restart"].includes(event.error?.code)) {
+          stage = "provider_renew";
+          return stop(4012);
+        }
         if (event.type === "session.created") stage = "configure";
         if (event.type === "error") stage = "provider_error";
         if (event.type === "session.created") peer.send(JSON.stringify(setup));
