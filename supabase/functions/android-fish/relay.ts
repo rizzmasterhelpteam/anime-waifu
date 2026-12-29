@@ -25,6 +25,10 @@ async function leaseId(proof: string) {
 
 class Busy extends Error {}
 
+// Only store pending write promises, never an independent transcript cache.
+// A new socket can arrive while the final write of its predecessor is in flight.
+const pendingWrites = new Map<string,Promise<void>>();
+
 export interface VoiceBackend {
   authorize(request: Request): Promise<Response>;
   balanceRequest(user: string, id: string, action: string): Promise<Response>;
@@ -174,6 +178,11 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
       headers: { Authorization: frame.authorization },
       body: JSON.stringify(frame.options),
     });
+    if (typeof frame.previousProof === "string") {
+      const previous = pendingWrites.get(frame.previousProof);
+      if (previous) await Promise.race([previous, new Promise(resolve=>setTimeout(resolve,1100))]);
+      if (closed) return;
+    }
     const result = await backend.authorize(request);
     if (closed || !result.ok) {
       await result.body?.cancel();
@@ -196,10 +205,15 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
     const character = session.character;
     let last = "";
     const checkpoint = (data: Record<string, unknown>) => {
-      if (!ready || closed || !session.continuity) return;
+      if (!ready || closed || !session.continuity) return false;
+      const summary = typeof data.summary === "string"
+        ? Array.from(data.summary.trim().replace(/\s+/g," ")).slice(0,320).join("") : "";
+      const mood = ["neutral","warm","excited","proud","annoyed","concerned","shy"].includes(String(data.mood)) ? data.mood : undefined;
+      if (!summary && !mood) return false;
       const payload = JSON.stringify({ action:"memory",operation:"checkpoint",
-        character,payload:{...data,callId} });
-      if (payload.length > 2048 || payload === last) return;
+        character,payload:{summary,mood,cause:mood && typeof data.cause==="string" ? data.cause.slice(0,24) : undefined,callId} });
+      if (payload.length > 2048) return false;
+      if (payload === last) return true;
       last = payload;
       saving = saving.then(async () => {
         const res = await fetch(endpointUrl, {
@@ -212,6 +226,12 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
         if (last === payload) last = "";
         console.warn("voice_checkpoint_unavailable");
       });
+      const current = saving;
+      pendingWrites.set(proof,current);
+      void current.finally(() => {
+        if (pendingWrites.get(proof) === current) pendingWrites.delete(proof);
+      });
+      return true;
     };
     adapter = bridge(session, (data) => upstream?.send(JSON.stringify(data)), send, checkpoint);
     stage = "access";

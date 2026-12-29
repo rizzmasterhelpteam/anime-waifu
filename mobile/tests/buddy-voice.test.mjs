@@ -23,10 +23,14 @@ async function start(overrides={},denied=false) {
     Deno:{serve:fn=>serve=fn,env:{get:()=> 'https://test.invalid'}},
     fetch:async (url,options)=>{
       if(url.endsWith('/auth/v1/user'))return Response.json({id:'signed-in'});
+      if(url.endsWith('/android_voice_access')){
+        assert.equal(JSON.parse(options.body).p_user_id,'signed-in');
+        return Response.json({active:true,expiresAt:new Date(Date.now()+3600000).toISOString(),remainingSeconds:60});
+      }
       if(url.endsWith('/consume_companion_voice_quota'))return Response.json({allowed:true});
       if(url.endsWith('/buddy_memory')){
         lookup=JSON.parse(options.body);
-        return Response.json(denied?{denied}:{emotion:{mood:'annoyed',intensity:0.7},opening:2,openingId:'x',recap:[{id:'x',note:'Waltz practice'}]});
+        return Response.json(denied?{denied}:{emotion:{mood:'annoyed',intensity:0.7},opening:2,openingId:'x',recent:[{date:new Date(Date.now()-60000).toISOString(),note:"We chose Kyoto for spring"}],recap:[{id:'x',note:'Waltz practice'}]});
       }
       if(url.endsWith('/buddy_journal_recap')){
         journalLookup=JSON.parse(options.body);
@@ -46,6 +50,8 @@ test('greeting receives the recap and scoped tools',async()=>{
   assert.equal(lookup.p_user,'signed-in');
   assert.equal(lookup.p_action,'start');
   assert.match(config.systemInstruction,/Waltz practice/);
+  assert.match(config.systemInstruction,/We chose Kyoto for spring/);
+  assert.match(config.systemInstruction,/newest summary is from 1 minute/);
   for (const name of ['remember_user_note','search_memory','forget_memory'])
     assert.ok(config.tools[0].functionDeclarations.some(tool=>tool.name===name && tool.behavior==='BLOCKING'));
 });

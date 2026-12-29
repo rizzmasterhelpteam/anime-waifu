@@ -8,20 +8,32 @@ const voices: Record<string, string> = {
 type Session = {
   character: string;
   instructions: string;
+  continuity?: boolean;
   tools: Array<
     { name: string; description: string; parametersJsonSchema: object }
   >;
 };
-export function configure({ character, instructions, tools }: Session) {
+// This private tool exists only on the server and only when recall was enabled.
+const recapTool = {
+  name:"update_conversation",
+  description:"Keep the current topic, user-provided details, decisions and next step for the next turn or call. Never include secrets, sensitive data, third-party details or dialogue quotes.",
+  parametersJsonSchema:{type:"object",properties:{
+    summary:{type:"string",description:"Replace the previous recap of this call. One factual paragraph, maximum 320 characters."}
+  },required:["summary"]}
+};
+const continuityPrompt = `
+Use what the caller JUST said before older context. Keep track of their exact choices, corrections, and what your own last question referred to. When asked what we just discussed, consult the current conversation first, then recent (newest first), then search_memory. Don't invent a memory or ask for details already given.
+On the FIRST substantive exchange and whenever the caller adds a relevant detail, decision, correction or unfinished thread, privately update the recap BEFORE answering. Use the summary field on perform_companion_cue if making a gesture, otherwise update_conversation. Never use both for the same update. Do not wait for goodbye. Keep the specific topic, useful details from earlier this call and the next step in 320 characters. Distinguish a suggestion from an agreed plan. Skip greetings, filler, sensitive details, requests to forget, and repeated information. Never read a tool or announce a save. For explicit durable memories use remember_user_note instead.`;
+export function configure({ character, instructions, tools, continuity }: Session) {
   return {
     type: "session.update",
     session: {
       type: "realtime",
-      instructions: instructions +
+      instructions: instructions + (continuity ? continuityPrompt : "") +
         "\nCall request_avatar_motion for direct requests, since the app receives no transcript of the caller. After the tool result, continue speaking once without repeating the tool.",
       output_modalities: ["audio"],
       tool_choice: "auto",
-      tools: tools.map(({ name, description, parametersJsonSchema }) => ({
+      tools: (continuity ? [...tools,recapTool] : tools).map(({ name, description, parametersJsonSchema }) => ({
         type: "function",
         name,
         description,
@@ -50,7 +62,7 @@ export function bridge(
   session: Session,
   provider: (event: object) => void,
   app: (event: object) => void,
-  checkpoint?: (data: Record<string, unknown>) => void,
+  checkpoint?: (data: Record<string, unknown>) => unknown,
 ) {
   const pending = new Map<string, string>();
   const content = (serverContent: object) => app({ serverContent });
@@ -160,11 +172,22 @@ export function bridge(
         }
         case "response.function_call_arguments.done": {
           const { name, call_id: id } = event;
+          const privateRecap = session.continuity === true && name === recapTool.name;
           if (
-            !id || pending.has(id) ||
-            !session.tools.some((tool) => tool.name === name)
+            !id || pending.has(id) || (!privateRecap && !session.tools.some((tool) => tool.name === name))
           ) throw Error("Unexpected voice tool");
           const args = JSON.parse(event.arguments || "{}");
+          if (privateRecap) {
+            const queued = typeof args?.summary === "string" && !!args.summary.trim() &&
+              !!checkpoint && checkpoint({summary:args.summary}) !== false;
+            // Never echo private text into the phone's tool/UI events. The
+            // write continues in the relay's lifetime, off the audio path.
+            toolTurn = called = true;
+            provider({type:"conversation.item.create",item:{
+              type:"function_call_output",call_id:id,output:JSON.stringify({queued})
+            }});
+            break;
+          }
           if (name === "perform_companion_cue") {
             const { mood, cause, summary } = args;
             if (mood || summary) checkpoint?.({ mood, cause, summary });

@@ -211,3 +211,43 @@ Deno.test("a filler preceding the tool event is also suppressed", () => {
   assert.equal(received.length,1);
   assert.ok(received[0].toolCall);
 });
+
+Deno.test("ordinary conversation can update recall without a gesture, transcript or second reply",()=>{
+  const enabled={...session,continuity:true};
+  assert(!configure(session).session.tools.some(t=>t.name==="update_conversation"));
+  assert(configure(enabled).session.tools.some(t=>t.name==="update_conversation"));
+  for(const spoken of [true,false]){
+    const sent:any[]=[], received:any[]=[], saved:any[]=[];
+    const b=bridge(enabled,x=>sent.push(x),x=>received.push(x),x=>saved.push(x));
+    b.fromProvider({type:"input_audio_buffer.speech_started"});
+    b.fromProvider({type:"response.function_call_arguments.done",name:"update_conversation",
+      call_id:"recap",arguments:JSON.stringify({summary:"Picked Kyoto for spring",other:"ignore"})});
+    if(spoken)b.fromProvider({type:"response.output_audio.delta",delta:"pcm"});
+    b.fromProvider({type:"response.done",response:{output:[{}]}});
+    assert.deepEqual(saved,[{summary:"Picked Kyoto for spring"}]);
+    assert(!JSON.stringify([...sent,...received]).includes("Kyoto"));
+    assert(!received.some(x=>x.toolCall));
+    assert.equal(sent[0].item.type,"function_call_output");
+    assert.equal(sent.filter(x=>x.type==="response.create").length,spoken?0:1);
+  }
+});
+
+Deno.test("legacy mobile Gemini checks membership even without memory",async()=>{
+  const old=globalThis.fetch;
+  const names=["SUPABASE_URL","SUPABASE_ANON_KEY","SUPABASE_SERVICE_ROLE_KEY","ANDROID_COMMERCE_ENABLED"];
+  const before=names.map(k=>Deno.env.get(k));
+  try{
+    names.forEach(k=>Deno.env.set(k,"test"));
+    globalThis.fetch=async url=>{
+      if(String(url).endsWith("/auth/v1/user"))return Response.json({id:"test-user"});
+      if(String(url).endsWith("/rpc/android_voice_access"))return Response.json({active:false,remainingSeconds:500});
+      throw Error("Unexpected network request");
+    };
+    const result=await voiceSession(new Request("https://local.test",{method:"POST",headers:{authorization:"Bearer test"},
+      body:JSON.stringify({character:"seraphina",memoryVersion:2,memoryEnabled:false,motionVersion:4})}));
+    assert.equal(result.status,403);
+  }finally{
+    globalThis.fetch=old;
+    names.forEach((k,i)=>before[i]===undefined?Deno.env.delete(k):Deno.env.set(k,before[i]!));
+  }
+});
