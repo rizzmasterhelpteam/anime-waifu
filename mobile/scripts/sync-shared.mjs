@@ -43,11 +43,29 @@ for (const dir of ["reactions", "touch-poses"]) {
   });
   await cp(path.join(compact, dir), target, { recursive: true });
 }
-await cp(path.join(compact, "reaction-motion"), path.join(output, "assets/reaction-motion"), { recursive: true });
+// A tap needs the entire strip for forward and reverse playback. On Android
+// a cold H.264 decoder can take longer to open than the press itself. Decode
+// the authored WebP directly and keep video streaming for the longer dances.
+await cp(path.join(mobile, "assets/reaction-motion"), path.join(output, "assets/reaction-motion"), {
+  recursive: true,
+  filter: source => !path.extname(source) || /\.(webp|json)$/.test(source),
+});
 await cp(path.join(mobile, "assets/paywall"), path.join(output, "assets/paywall"), { recursive: true });
 const animationRoot = path.join(mobile, "assets/animations");
-const seraphinaVariants = JSON.parse(await readFile(path.join(animationRoot, "seraphina/variants.json"), "utf8"));
-for (const character of ["seraphina", "gothic_red", ...seraphinaVariants.map(id => "seraphina/" + id)]) {
+const readVariants = async character => {
+  const file = path.join(animationRoot, character, "variants.json");
+  const data = JSON.parse(await readFile(file, "utf8").catch(() => "[]"));
+  return Array.isArray(data) ? data : Array.isArray(data?.variants) ? data.variants : [];
+};
+const seraphinaVariants = await readVariants("seraphina");
+const crimsonVariants = await readVariants("gothic_red");
+const animationTargets = [
+  "seraphina",
+  "gothic_red",
+  ...seraphinaVariants.map(id => "seraphina/" + id),
+  ...crimsonVariants.map(id => "gothic_red/" + id),
+];
+for (const character of animationTargets) {
   const dir = path.join(output, "assets/animations", character);
   await mkdir(dir, { recursive: true });
   const source = path.join(mobile, "assets/animations", character);
@@ -63,7 +81,10 @@ for (const character of ["seraphina", "gothic_red", ...seraphinaVariants.map(id 
   }
   await cp(path.join(encoded, "dance.bin"), path.join(dir, "dance.bin"));
   manifest.video = `assets/animations/${character}/dance.bin`;
-  await writeFile(path.join(dir, "dance.json"), JSON.stringify(manifest));
+  await writeFile(dir + "/dance.json", JSON.stringify(manifest));
 }
-await cp(path.join(animationRoot, "seraphina/variants.json"), path.join(output, "assets/animations/seraphina/variants.json"));
+for (const character of ["seraphina", "gothic_red"]) {
+  const variantsFile = path.join(animationRoot, character, "variants.json");
+  await cp(variantsFile, path.join(output, "assets/animations", character, "variants.json")).catch(() => {});
+}
 console.log("Shared 2D characters, animations and voice engine synchronized.");

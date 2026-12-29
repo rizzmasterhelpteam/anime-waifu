@@ -3,11 +3,21 @@
   const {ids,durationFor}=root.WAIFU_TOUCH;
   const {timeline,smooth,reactionMotion,greetingHoldTarget}=root.WAIFU_REACTIONS;
   const clamp=(n,min,max)=>Math.max(min,Math.min(max,n));
+  // A spoken jump uses the same take-off, flight and landing as a double tap.
+  const jumpDuration=(character,seconds)=>character==="demon_queen"
+    ? Math.max(.92,seconds) : clamp(seconds,durationFor(character,"double_tap"),2.1);
   // The shared painted-mouth renderer is inherited from the expression player.
   // The touch bank has its own keys, timeline and bitmap; existing voice cues
   // keep their original assets and animation behaviour.
   class TouchPosePlayer extends root.WAIFU_REACTIONS.ReactionPlayer {
     constructor(...args){super(...args);this.bank="touch";}
+    preparePress(zone){
+      // Use the existing tap/hold recognition window to decode the likely
+      // drawing. The same promise is joined if the user releases early.
+      const id=zone==="head"?"head_pat":zone==="hand"?"hand_tap":"tap";
+      this.loadMotion(id);
+      this.loadMotion("hold");
+    }
     async prepare(){
       if(!this.loading)this.loading=(async()=>{
         const path=`assets/touch-poses/${this.character}`;
@@ -25,7 +35,11 @@
     play(id,opts={},now=performance.now()){
       if(!this.bitmap||this.destroyed||!ids.includes(id)||id==="drag"||id==="release")return false;
       const duration=clamp(Number(opts.duration)||durationFor(this.character,id),this.motionMeta?1.45:.8,6)*1000;
-      if(this.active?.motion&&!opts.restart){this.active.held=false;this.queueRecovery(id,opts,duration/1000,now);return true;}
+      if(this.active?.motion&&!opts.restart){
+        this.active.held=false;
+        this.queueRecovery(id,opts,duration/1000,now);
+        return true;
+      }
       this.pending=null;
       this.active={id,start:now,end:now+duration,duration,intensity:clamp(Number(opts.intensity)||1,.1,1),direction:Math.sign(opts.direction||1),held:!!opts.held};
       this.attachMotion(this.active,now);
@@ -54,7 +68,7 @@
           lift=4*p*(1-p)*(this.character==="gothic_red"?.070:.052)*a.intensity;
           if(p>0&&p<1)phase=p>.18&&p<.82?2:1;
           else if(p>=1)phase=remaining<leave*.44?0:1;
-          if(a.motion)jumpTarget=elapsed<takeoff?8*clamp(elapsed/takeoff,0,1):8+4*Math.sin(Math.PI*p);
+          if(a.motion && !a.forceRecovery)jumpTarget=elapsed<takeoff?8*clamp(elapsed/takeoff,0,1):8+4*Math.sin(Math.PI*p);
           roll=Math.sin(p*Math.PI*2)*.012*ease;
         }else if(a.id==="double_tap"){
           const recoil=Math.sin(Math.PI*smooth(Math.min(1,elapsed/600)));
@@ -88,4 +102,5 @@
     }
   }
   root.WAIFU_TOUCH.TouchPosePlayer=TouchPosePlayer;
+  root.WAIFU_TOUCH.jumpDuration=jumpDuration;
 })(globalThis);

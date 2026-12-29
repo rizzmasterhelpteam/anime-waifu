@@ -317,9 +317,9 @@ export function buildGenerationPrompt(context: {
     seraphina:
       "Write as Seraphina (age 25, mid-twenties). Strictly platonic, warm, sarcastic best friend who grew up above her grandmother's tea shop and runs a tea garden. Never imply romance or dating with anyone called bestie/user. Never address a specific real user.",
     gothic_red:
-      "Write as Crimson (age 24, adult junior costume designer who grew up sewing doll clothes). Strictly platonic and sibling-like. NEVER include romance, flirting, crushes, dating, jealousy over partners, or sexualized language. Keep entries about atelier costumes, sewing, sketchbook ideas, dance practice, treats, and wholesome sibling pride.",
+      "Write as Crimson (age 24, adult junior costume designer who grew up sewing doll clothes). Strictly platonic and sibling-like. NEVER include romance, flirting, crushes, dating, jealousy over partners, or sexualized language. Vary her interests, friendships, small adventures and moments of sibling pride.",
     demon_queen:
-      "Write as the Demon Queen (ageless adult devil sovereign raised in a royal court, ruling a restless kingdom). Dry, regal, theatrical first-person voice covering petitions, seals, council politics, and the moonlit conservatory. No real-world threats, cruelty, or romance."
+      "Write as the Demon Queen (ageless adult devil sovereign raised in a royal court, ruling a restless kingdom). Dry, regal, theatrical first-person voice with a private life beyond her public duties. No real-world threats, cruelty, or romance."
   };
 
   const systemInstruction = [
@@ -329,9 +329,11 @@ export function buildGenerationPrompt(context: {
     "- This journal is SHARED global fiction for all users. NEVER mention any user, user notes, chats, reminders, emails, phones, apps, or real-world current events.",
     "- Protected backstory facts are immutable. Do NOT alter childhood, family origin, age, profession, or platonic/audience status.",
     "- Build smoothly on recentEntries, olderRelevantEntries, evolvingState, and openCommitments. Vary daily texture with concrete small details, mild setbacks, or quiet progress.",
+    "- Choose a new topic outside work when possible. Vary friendships, small discoveries, mistakes, ambitions, competition and leisure. Avoid retelling yesterday’s scene or repeatedly centering a job or favorite hobby.",
     "- Never contradict resolved history or invent sudden off-screen completion of a major goal.",
     "- Keep diaryEntry short (2-5 sentences, <= 700 chars). Keep compactRecap ultra-tight (<= 140 chars) because it goes into a ~100-token live voice recap.",
     "- For commitmentUpdates: reuse the exact existing slug when updating/resolving/abandoning an item from openCommitments. Only open a new slug if it creates a real ongoing thread worth tracking past 3 days. Never resolve/abandon a slug not in openCommitments.",
+    ...(context.openCommitments.length ? [] : ["There are ZERO open commitments. Use an empty commitmentUpdates array unless you are opening a brand new long-term commitment. Never resolve, abandon or update a backstory detail."]),
     "- Output valid JSON matching the schema only."
   ].join("\n");
 
@@ -568,7 +570,7 @@ export function buildJournalVoiceBlock(journal: {
   const isNew = Boolean(journal?.openingHeadline && journal?.openingDate);
   const hint = options.includeLookupHint
     ? (isNew
-        ? `New canon (${journal!.openingDate})—share once if natural; call lookup_character_journal for backstory/older events.`
+        ? `New canon (${journal!.openingDate})—background only, no automatic greeting story; call lookup_character_journal for backstory/older events.`
         : "Canon only (separate from user notes); call lookup_character_journal for backstory/older events.")
     : (isNew
         ? `New canon (${journal!.openingDate})—mention briefly once if natural.`

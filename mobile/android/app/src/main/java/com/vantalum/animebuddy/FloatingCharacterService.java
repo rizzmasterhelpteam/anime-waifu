@@ -19,6 +19,35 @@ public class FloatingCharacterService extends Service {
     private View container;
     private WebView web;
     private static FloatingCharacterService displayed;
+    // Keep the connection state across overlay recreation, never persist it across process restarts.
+    private static final Handler signalHandler=new Handler(Looper.getMainLooper());
+    private static String connection="off";
+    private static final Runnable clearFailure=()->setSignal("off");
+    static void signal(String state) {
+        signalHandler.post(()->setSignal(state));
+    }
+    static void captureStopped() {
+        if (!"failed".equals(connection)) setSignal("off");
+    }
+    private static void setSignal(String state) {
+        if ("thinking".equals(state)) {
+            if ("on".equals(connection) && displayed!=null) displayed.renderSignal(state);
+            return;
+        }
+        signalHandler.removeCallbacks(clearFailure);
+        switch(state) {
+            case "starting": case "on": case "reconnecting": connection=state; break;
+            case "blocked": case "permission":
+                connection="failed";
+                signalHandler.postDelayed(clearFailure,5200);
+                break;
+            default: connection="off";
+        }
+        if(displayed!=null) displayed.renderSignal(connection);
+    }
+    private void renderSignal(String state) {
+        if(web!=null) web.evaluateJavascript("window.floatingSignal?.("+org.json.JSONObject.quote(state)+")",null);
+    }
     private boolean dragging;
     private boolean playful;
     private boolean menuOpen;
@@ -97,6 +126,9 @@ public class FloatingCharacterService extends Service {
         web.addJavascriptInterface(new TouchBridge(),"AssistantTouch");
         WebViewAssetLoader loader=new WebViewAssetLoader.Builder().addPathHandler("/",new WebViewAssetLoader.AssetsPathHandler(this)).build();
         web.setWebViewClient(new WebViewClient(){
+            @Override public void onPageFinished(WebView view,String url){
+                if(view==web) renderSignal(connection);
+            }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view,WebResourceRequest request){return loader.shouldInterceptRequest(request.getUrl());}
             @Override public boolean shouldOverrideUrlLoading(WebView view,WebResourceRequest request){return true;}
         });
@@ -211,10 +243,12 @@ public class FloatingCharacterService extends Service {
         mic.setOnClickListener(view -> {
             closeMenu.run();
             if (VoiceCaptureService.active) {
+                setSignal("off");
                 MainActivity.floatingVoiceRequested=false;
                 MainActivity.sendOverlayEvent("assistant-voice-stop");
                 stopService(new Intent(this,VoiceCaptureService.class));
             } else {
+                setSignal("starting");
                 try { startActivity(new Intent(this,FloatingMicActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
                 catch(RuntimeException error) { voiceNotice("Android could not open the microphone."); }
             }
@@ -542,6 +576,7 @@ public class FloatingCharacterService extends Service {
         button.setForeground(icon);
     }
     static void voiceNotice(String message) {
+        signal("blocked");
         var service=displayed;
         if(service!=null)service.motionHandler.post(()->{
             if(service.container!=null)service.showTouchBubble(message,3500);
@@ -573,30 +608,36 @@ public class FloatingCharacterService extends Service {
         // An in-flight start will check activity state after startForeground().
         if(displayed!=null)displayed.stopSelf();
     }
-    static void showMouth(double openness) {
+    static void showMouth(String character, double openness, String face) {
         FloatingCharacterService service=displayed;
         if (service!=null && service.web!=null && Double.isFinite(openness)) {
             double value=Math.max(0,Math.min(1,openness));
+            String script="window.floatingMouth?.("+value+","+org.json.JSONObject.quote(face)+","+org.json.JSONObject.quote(character)+")";
             service.web.post(() -> {
-                if (service.web!=null) service.web.evaluateJavascript("window.floatingMouth?.("+value+")",null);
+                if (service.web!=null) service.web.evaluateJavascript(script,null);
             });
         }
     }
-    static void showReaction(String character, String command, double duration, double intensity,boolean explicit) {
+    static void showReaction(String character, String command, double duration, double intensity,boolean explicit, double speechLeadMs) {
         FloatingCharacterService service=displayed;
         if (service==null || service.web==null || !Double.isFinite(duration) || !Double.isFinite(intensity)) return;
         var prefs=service.getSharedPreferences("assistant-native",MODE_PRIVATE);
         if (!character.equals(prefs.getString("character","seraphina"))) return;
         boolean face=java.util.Arrays.asList("expression:neutral","expression:smile","expression:smirk","expression:wink","expression:eye_roll","expression:proud","expression:blush","expression:shy","expression:embarrassed","expression:mad","expression:pout","expression:laugh","expression:surprised","expression:confused","expression:thinking").contains(command);
-        boolean motion=java.util.Arrays.asList("motion:nod","motion:head_shake","motion:tilt","motion:lean_in","motion:chuckle","motion:regal_lift","motion:wing_flare","motion:fold_arms","motion:turn_away","motion:look_back","motion:point","motion:victory","motion:present","motion:heart_pose","motion:bow","motion:stretch","motion:ignore","motion:jump","motion:staff_slam").contains(command);
-        if (!face && !motion && !java.util.Arrays.asList("listen","laugh","shy","surprised","confused","upset","thinking","greeting","signature","cancel","stop","dance").contains(command)) return;
-        if ("dance".equals(command)&&!"seraphina".equals(character)) return;
+        boolean motion=java.util.Arrays.asList("motion:nod","motion:head_shake","motion:tilt","motion:lean_in","motion:chuckle","motion:regal_lift","motion:wing_flare","motion:fold_arms","motion:turn_away","motion:look_back","motion:point","motion:victory","motion:present","motion:heart_pose","motion:bow","motion:stretch","motion:ignore","motion:jump","motion:staff_slam","motion:refuse_dance").contains(command);
+        var poses=java.util.Arrays.asList("listen","laugh","shy","surprised","confused","upset","thinking","greeting","signature");
+        boolean prepare=command.startsWith("prepare:") && (poses.contains(command.substring(8)) ||
+            java.util.Arrays.asList("idle","staff_slam","refuse_dance").contains(command.substring(8)));
+        if (!face && !motion && !prepare && !poses.contains(command) &&
+                !java.util.Arrays.asList("cancel","stop","dance").contains(command)) return;
+        if ("dance".equals(command)&&!"seraphina".equals(character)&&!"gothic_red".equals(character)) return;
         // The command is allowlisted and safely quoted before crossing into JS.
         String script="window.floatingReaction?.("+org.json.JSONObject.quote(command)+","+
-            Math.max(face?.4:.9,Math.min("dance".equals(command)?10:6,duration))+","+Math.max(.1,Math.min(1,intensity))+","+explicit+")";
+            Math.max(face?.4:.9,Math.min("dance".equals(command)?10:6,duration))+","+Math.max(.1,Math.min(1,intensity))+","+explicit+","+
+            (Double.isFinite(speechLeadMs) && speechLeadMs >= 0 ? Math.min(500, speechLeadMs) : "null")+")";
         service.web.post(()->{
             if(service.web==null)return;
-            if(!"cancel".equals(command)&&!"stop".equals(command)&&!service.dragging){
+            if(!prepare&&!"cancel".equals(command)&&!"stop".equals(command)&&!service.dragging){
                 service.nextWalk=Math.max(service.nextWalk,SystemClock.uptimeMillis()+(long)(Math.min(10,duration)*1000)+350);
                 if(service.walkStep>0){service.walkStep=0;service.animateWalk(false,0,0);}
             }

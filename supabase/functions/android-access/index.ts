@@ -128,7 +128,7 @@ Deno.serve(async req=>{
     }
     if(input.action==='memory'){
       const {operation,character,payload}=input;
-      if(!['list','edit','delete','save','forget','search'].includes(operation) ||
+      if(!['list','edit','delete','save','forget','search','checkpoint','clear'].includes(operation) ||
          !['seraphina','gothic_red','demon_queen'].includes(character))
         return json({error:'Invalid memory request.'},400);
       const result=await db.rpc('buddy_memory',{
@@ -164,7 +164,7 @@ Deno.serve(async req=>{
     const commerce=Deno.env.get('ANDROID_COMMERCE_ENABLED')==='true' &&
       Boolean(Deno.env.get('GOOGLE_PLAY_SERVICE_ACCOUNT')) &&
       Boolean(Deno.env.get('ANDROID_VOICE_RELAY_URL')?.startsWith('wss://'));
-    if(input.action==='commerce'||input.action==='verifyCommerce'){
+    if((commerce && input.action==='commerce')||input.action==='verifyCommerce'){
       if(input.action==='verifyCommerce'){
         if(!commerce)return json({error:'Google Play checkout is not enabled yet.'},503);
         const {purchaseToken,sku}=input;

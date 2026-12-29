@@ -32,6 +32,7 @@ import {
   fetchAccess,
   configureReminders,
   refreshReminders,
+  invalidateRecall,
 } from "./platform";
 import { characters, characterById, defaultSettings } from "./characters";
 import World from "./World";
@@ -216,7 +217,7 @@ function Application() {
     if (screen === "world" && roomBack.current?.()) return;
     const previous = history.current.pop();
     pendingScroll.current = previous?.scroll || 0;
-    const fallback = {floating:"settings",memory:"settings",reminders:"settings",chat:"world",help:"settings",upgrade:"plans",
+    const fallback = {floating:"settings",memory:"settings",reminders:"settings",help:"settings",upgrade:"plans",
       shop:"characters",balance:"account",plans:"account",membership:"account"};
     showScreen(previous?.screen || (session || preview ? fallback[screen] || "characters" : "auth"));
   }
@@ -437,7 +438,7 @@ function Application() {
   }, []);
 
   useEffect(() => {
-    if (!voiceConnected || !session || access.checkoutEnabled) return;
+    if (!voiceConnected || voiceConnected === "metered" || !session || access.checkoutEnabled) return;
     const sessionId = crypto.randomUUID();
     voiceId.current = sessionId;
     let cancelled = false,
@@ -610,7 +611,18 @@ function Application() {
     setEditingNote(null);
     navigate("memory");
   }
+  async function clearMemories() {
+    if (!session || !confirm("Delete all saved notes, call summaries and character moods for this account? This cannot be undone. Reminders will stay.")) return;
+    await task(async () => {
+      const result = await api("android-access", {action:"memory",operation:"clear",character:character.id,payload:{confirm:true}});
+      if (!result.cleared) throw Error("Could not clear memories. Try again.");
+      invalidateRecall();
+      await openNotes();
+      notify("Memories cleared.");
+    });
+  }
   async function updateNote(index, replacement) {
+    invalidateRecall();
     await task(async () => {
       if (!session) throw Error("Sign in to edit your conversation notes.");
       if (legacyNotes === null) {
@@ -1121,13 +1133,14 @@ function Application() {
           <div className="page-body">
             <p>
               {settings.memory
-                ? "Your characters can remember details from voice calls. Shared notes are available to everyone in your cast."
+                ? "Preferences can be shared across characters. Each character keeps separate notes, follow-ups, recent call summaries and a temporary mood."
                 : "Conversation memory is off. You can still edit or delete saved notes."}
             </p>
             {!memory.some(item => item.note.trim()) && <p>No notes saved yet.</p>}
-            {memory.map(({note, scope, follow_up, id}, index) => note.trim() && (
+            {legacyNotes === null && <button className="text-button" disabled={busy} onClick={clearMemories}>Clear all memories</button>}
+            {memory.map(({note, scope, follow_up, summary, id}, index) => note.trim() && (
               <article className="memory-note" key={id || index}>
-                <small>{scope === "shared" ? "All characters" : characterById(scope).name}{follow_up ? " · Follow-up" : ""}</small>
+                <small>{scope === "shared" ? "All characters" : characterById(scope).name}{summary ? " · Call summary" : follow_up ? " · Follow-up" : ""}</small>
                 {editingNote?.index === index ? (
                   <>
                     <textarea

@@ -761,7 +761,12 @@ textarea {
   background:linear-gradient(130deg,#453459,#31263c);
 }
 .activity-grid svg {color:#dbc1ff}
-.activity-grid button:active {background:#563f71}
+.activity-grid button:active:not(:disabled) {background:#563f71}
+.activity-grid button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  filter: grayscale(0.35);
+}
 .activity-sheet p {
   font-size: 12px;
   margin: 16px 0 4px;
@@ -1045,15 +1050,3 @@ button:enabled:active { opacity:.82; }
 .reminder-edit {display:grid;gap:12px;}
 .reminder-edit label {align-items:flex-start;flex-direction:column;}
 .reminder-edit input,.reminder-edit select,.reminder-edit textarea {width:100%;}
-
-.room-chat {margin-top:12px;padding:12px;border-radius:16px;background:#191620ed;border:1px solid var(--border);}
-.chat-title {display:flex;align-items:center;justify-content:space-between;}
-.chat-messages {max-height:min(27vh,210px);overflow:auto;display:flex;flex-direction:column;gap:7px;padding:6px 0;}
-.chat-message {margin:0;padding:8px 12px;border-radius:13px;max-width:90%;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;}
-.chat-message.assistant {align-self:flex-start;background:#322941;}
-.chat-message.user {align-self:flex-end;background:var(--accent);color:#21162e;}
-.chat-input {display:flex;gap:8px;align-items:center;}
-.chat-input input {min-width:0;flex:1;margin:0;}
-.world-actions .chat-open {min-width:0;}
-.world-actions {gap:8px;}
-.world-actions .outline {min-width:0;}

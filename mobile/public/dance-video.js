@@ -1,9 +1,22 @@
 // A mobile dance holds one H.264 access unit per cel. Decode only as far as
 // the requested atlas page, keeping the shared player's two-page window.
 (function (root) {
-  function createRenderer(meta) {
+  let sharedMotionRenderer = null;
+  function getMotionRenderer(meta) {
     const { width, height, columns, framesPerPage } = meta;
     const rows = Math.ceil(framesPerPage / columns);
+    const pw = width * columns, ph = height * rows;
+    if (sharedMotionRenderer && !sharedMotionRenderer.isLost()) {
+      sharedMotionRenderer.configure(meta, pw, ph);
+      return sharedMotionRenderer;
+    }
+    sharedMotionRenderer = createRenderer(meta);
+    return sharedMotionRenderer;
+  }
+
+  function createRenderer(meta) {
+    let { width, height, columns, framesPerPage } = meta;
+    let rows = Math.ceil(framesPerPage / columns);
     const canvas = new OffscreenCanvas(width * columns, height * rows);
     const gl = canvas.getContext("webgl2", { alpha: true, antialias: false, depth: false });
     if (!gl) throw Error("Dance graphics unavailable");
@@ -41,6 +54,15 @@
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     return {
+      isLost() {
+        return gl.isContextLost();
+      },
+      configure(nextMeta, pw, ph) {
+        ({ width, height, columns, framesPerPage } = nextMeta);
+        rows = Math.ceil(framesPerPage / columns);
+        if (canvas.width !== pw) canvas.width = pw;
+        if (canvas.height !== ph) canvas.height = ph;
+      },
       draw(frame, slot) {
         const row = Math.floor(slot / columns);
         gl.viewport((slot % columns) * width, (rows - 1 - row) * height, width, height);
@@ -60,15 +82,16 @@
   class MobileDanceVideo {
     static async decodeMotion({ width, height }, { columns, count }, bytes) {
       // Short gestures fit on one atlas page for reverse playback and lip sync.
+      // Reuse one cached WebGL2 shader context and avoid willReadFrequently CPU
+      // readbacks (which stalled the POCO main thread by ~72ms per clip).
       const video = new MobileDanceVideo({
         width, height, columns, fps: 24, frameCount: count, framesPerPage: count,
-      }, bytes);
+      }, bytes, true);
       try {
         const page = await video.page(0);
         try {
-          // Keep a CPU-backed copy after the decoder releases its WebGL context.
           const surface = new OffscreenCanvas(page.width, page.height);
-          surface.getContext("2d", { willReadFrequently: true }).drawImage(page, 0, 0);
+          surface.getContext("2d").drawImage(page, 0, 0);
           return surface.transferToImageBitmap();
         } finally {
           page.close();
@@ -78,7 +101,7 @@
       }
     }
 
-    constructor(meta, bytes) {
+    constructor(meta, bytes, reuseRenderer = false) {
       this.meta = meta;
       this.requests = new Map();
       this.ready = new Map();
@@ -96,7 +119,8 @@
       }
       if (offset !== bytes.byteLength) throw Error("Unexpected dance data");
 
-      this.renderer = createRenderer(meta);
+      this.reuseRenderer = reuseRenderer;
+      this.renderer = reuseRenderer ? getMotionRenderer(meta) : createRenderer(meta);
       try {
         this.decoder = new VideoDecoder({
           output: frame => this.receive(frame),
@@ -191,7 +215,7 @@
       if (this.error) return;
       this.error = error;
       if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
-      this.renderer.close();
+      if (!this.reuseRenderer) this.renderer.close();
       for (const bitmap of this.ready.values()) bitmap.close();
       this.ready.clear();
       for (const request of this.requests.values()) {

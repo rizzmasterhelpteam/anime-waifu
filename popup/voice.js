@@ -1,6 +1,9 @@
 (function () {
  "use strict";
 
+ const fishModel = "fish-audio/realtime-1-mini";
+ // Only the pinned Android backend may receive a Supabase session JWT.
+ const fishEndpoint = "wss://anime-waifu-production.up.railway.app/voice";
  const spokenCommands = {
    dance: ["dance|(?:do|show me) (?:a |your )?dance|dance for me", "踊って(?:ください)?", "नाचो|डांस करो"],
    garden: ["garden|(?:water|tend)(?: the| your)? (?:plants?|garden)|do (?:some )?gardening", "水をあげて", "पौधों को पानी दो"],
@@ -65,10 +68,19 @@
    const text = c.transcript.normalize("NFKC").toLowerCase().replace(/[’]/g, "'").trim();
    if (negatesMotion(text)) return null;
    const clean = text.replace(/[。！？?!.।]+$/u, "").trim();
-   const english = clean.replace(requestPrefix, "").replace(requestSuffix, "").trim();
+   // Voice requests often include a lead-in or a follow-up question. Keep
+   // commands anchored so a mention in a story doesn't trigger a movement.
+   const requests = [clean];
+   if (globalThis.WAIFU_REACTIONS) {
+     const lead = /(?:[.!?;,]+\s*|\s+)(?=(?:can|would|could|will) you\s)/u;
+     const followUp = /(?:[,.!?;]\s*|\s+)(?:and(?: then)? |then |while you )?(?:tell me|say|explain|ask me|answer|talk to me|read me)\b.*$/u;
+     for (const clause of clean.split(lead)) requests.push(clause.replace(followUp, ""));
+   }
+   const english = requests.map(line => line.replace(requestPrefix, "").replace(requestSuffix, "").trim());
    const regional = clean.replace(/^(?:お願い[、 ]*|कृपया\s+)/u, "");
    for (const [id, [en, ja, hi]] of Object.entries(spokenCommands)) {
-     if (new RegExp("^(?:" + en + ")$").test(english) ||
+     const command = new RegExp("^(?:" + en + ")$");
+     if (english.some(line => command.test(line)) ||
          new RegExp("^(?:" + ja + "|" + hi + ")$", "u").test(regional)) {
        return requestedCue(id, c.character);
      }
@@ -84,7 +96,7 @@
      if (c.character === "seraphina" && /\b(?:i (?:feel|am|was) (?:sad|worried|upset|overwhelmed)|i had a (?:bad|rough) day|i failed)\b/u.test(text)) return {action:"reassure"};
      if (c.character === "gothic_red" && /\b(?:i (?:passed|won|did it|got the job)|good news|we did it)\b/u.test(text)) return {action:"clap",expression:"laugh"};
      if (/\b(?:i (?:feel|am|was) (?:sad|worried|upset|overwhelmed)|i had a (?:bad|rough) day|i failed)\b/u.test(text))
-       return queen ? {action:"lean_in",expression:"neutral"} : {action:"nod",expression:"thinking"};
+       return queen ? {action:"lean_in"} : {action:"nod",expression:"thinking"};
    }
    if (/\b(?:you(?:'re| are| look) (?:so |really |very )?(?:cute|adorable|pretty|beautiful)|i like your (?:voice|smile))\b|かわいい|可愛い|तुम बहुत प्यारी/u.test(text)) {
      if (queen) return { expression:"proud", action:"regal_lift" };
@@ -100,6 +112,112 @@
      return queen ? { expression:"smirk" } : { expression:"laugh", action:"chuckle" };
    }
    return null;
+ }
+
+ // Live can answer with audio alone. Pick a single character-appropriate
+ // reaction from the available conversation, never an unrequested activity.
+ function replyCue(c, opening) {
+   const character = c.character;
+   if (opening) {
+     const queen = character === "demon_queen";
+     switch (c.openingMood) {
+       case "annoyed": return {action:"tilt", expression:queen ? "mad" : "pout"};
+       case "concerned": return {action:"nod", expression:"thinking"};
+       case "shy": return {action:"tilt", expression:"shy"};
+       case "proud": return {action:queen ? "regal_lift" : "nod", expression:"proud"};
+       case "warm": case "excited": return {action:"wave", expression:queen ? "smirk" : "smile"};
+       default: return queen ? {action:"regal_lift"} : {action:"wave"};
+     }
+   }
+   const feeling = globalThis.WAIFU_REACTIONS?.speechEmotion(c.outputTranscript || "");
+   if (feeling === "concern" && character === "seraphina") return {action:"reassure"};
+   if (feeling && feeling !== "concern" && feeling !== "smile")
+     return {expression:WAIFU_REACTIONS.speechFace(character,{expression:feeling})};
+   const contextual = contextualCue(c);
+   if (contextual) return contextual;
+   if (feeling === "concern") return {action:"lean_in",expression:"thinking"};
+   if (feeling === "smile") return {action:"nod",expression:character==="demon_queen"?"proud":"smile"};
+   // Vary the response to a question, an explanation, or a short remark.
+   const input = (c.transcript || c.interimTranscript || "").trim();
+   if (/[?？]$|^(?:how|what|why|where|when|who|can|could|do|is|are)\b/i.test(input))
+     return character === "demon_queen" ? {expression:"thinking"} : {action:"tilt"};
+   if (character === "demon_queen") return {action:"regal_lift"};
+   return {action:character === "gothic_red" ? "tilt" : "lean_in"};
+ }
+
+ // A turn can finish on the network several seconds before its last sample
+ // plays. Keep the performance attached to those samples, not the socket.
+ function performanceFor(c) {
+   return c.performanceTrack ??= { changes:[], face:WAIFU_REACTIONS.speechFace(c.character,contextualCue(c) || {}) };
+ }
+
+ function markSpeechFace(c, cue, priority) {
+   const track = performanceFor(c);
+   if (track.explicit || (track.directed && priority === "fallback")) return;
+   const face = WAIFU_REACTIONS.speechFace(c.character, cue);
+   if (priority === "explicit") track.explicit = true;
+   if (priority !== "words") {
+     if (priority === "fallback" && track.changes.length) return;
+     track.directed = priority === "model" && !!cue.expression;
+     track.face = face;
+     if (track.directed || track.explicit) track.changes.length = 0;
+     return;
+   }
+   // Output text is incremental and has no guaranteed word timestamps.
+   // Associate it with the nearby audio, and debounce tiny transcript deltas.
+   const at = Math.max(0,(c.replyAudioEnd || 0) - (c.replyAudioStart || 0) - .14);
+   if (track.directed && at < 1.25) return;
+   const last = track.changes.at(-1);
+   if (last?.face === face) return;
+   if (last && at - last.at < .8) {
+     if (at - last.at < .18) last.face = face;
+     return;
+   }
+   track.changes.push({at,face});
+ }
+
+ function playbackFrame(s, now) {
+   const frames = s.mouthFrames;
+   while (frames[0]?.end <= now) frames.shift();
+   const frame = frames[0];
+   if (!frame || now < frame.startAt) return {mouthOpen:0, speechFace:null};
+   const {track} = frame;
+   const mouthOpen = WAIFU_VOICE_AUDIO.playbackOpening(frames,now);
+   const elapsed = now-track.start;
+   let change;
+   for(let i=track.changes.length-1;i>=0;i--){
+     if(track.changes[i].at<=elapsed){change=track.changes[i];break;}
+   }
+   const speechFace = now >= track.onset ? (change?.face || track.face) : null;
+   return {mouthOpen,speechFace};
+ }
+
+ function scheduleReplyCue(s, c) {
+   if (c.motionUsed || c.fallbackCancel || !c.speechTiming) return;
+   const onset = c.speechTiming.target(false);
+   if (onset == null) return;
+   const opening = !s.hasSpoken && !c.transcript;
+   let timer;
+   const cancel = () => {
+     clearTimeout(timer);
+     c.cueCancels.delete(cancel);
+     if (c.fallbackCancel === cancel) {
+       c.fallbackCancel = null;
+       c.commitFallback = null;
+     }
+   };
+   const commit = () => {
+     cancel();
+     if (session !== s || s.connection !== c || c.motionUsed) return;
+     c.motionUsed = true;
+     const cue = replyCue(c, opening);
+     queueAvatarCue(s, c, cue, "contextual", undefined, true);
+   };
+   c.cueCancels.add(cancel);
+   c.fallbackCancel = cancel;
+   c.commitFallback = commit;
+   // Allow a late tool to win, reserving the remaining time for the entrance.
+   timer = setTimeout(commit, Math.max(0, (onset - audibleClock(s.audio)) * 1000 - 220));
  }
 
  function dispatchCue(s, c, cue, provenance, targetTabId) {
@@ -119,7 +237,10 @@
    c.motionUsed = true;
    const motion = cue.action === "jump" ? { ...cue, duration:.92 } : cue;
    c.usedSpeechRevision = s.speechRevision;
-   c.directMotion = { cue, result:dispatchCue(s, c, motion, "explicit") };
+   const result = globalThis.WAIFU_REACTIONS && s.audio
+     ? queueAvatarCue(s, c, motion, "explicit")
+     : dispatchCue(s, c, motion, "explicit");
+   c.directMotion = { cue, result };
    return c.directMotion;
  }
 
@@ -128,14 +249,20 @@
 
  function clearAvatarCues(c) {
    for (const cancel of c?.cueCancels || []) cancel();
-   if (c) c.startCue = null;
+   if (c) {
+     c.startCue = null;
+     c.queuedCue = null;
+     c.fallbackCancel = null;
+     c.commitFallback = null;
+   }
  }
 
- function waitForPlayback(s, c) {
+ function waitForPlayback(s, c, cue, fallback = false) {
    if (!s.audio) return Promise.resolve(false);
    return new Promise(resolve => {
      let timer;
      let expiry;
+     const timing = globalThis.WAIFU_REACTIONS?.voiceTiming(c.character, cue);
      const finish = ready => {
        clearTimeout(timer);
        clearTimeout(expiry);
@@ -144,15 +271,44 @@
        resolve(ready);
      };
      const cancel = () => finish(false);
-     const schedule = startAt => {
+     const schedule = (startAt, complete = false) => {
        if (startAt == null) return finish(false);
+       let peak;
+       if (timing) {
+         peak = c.speechTiming?.target(timing.emphasis && !fallback, c.replyAudioEnd, complete);
+         if (peak === undefined) {
+           if (complete) return finish(false);
+           const onset = c.speechTiming?.target(false);
+           if (onset === undefined) return;
+           // Give the stream a chance to reveal an accent, but don't let an
+           // ordinary sentence play out while we wait for one.
+           const remaining = (onset - audibleClock(s.audio)) * 1000;
+           if (remaining > 100) {
+             clearTimeout(timer);
+             timer = setTimeout(() => schedule(startAt, true), remaining - 100);
+             return;
+           }
+           peak = onset;
+         }
+         clearTimeout(timer);
+         startAt = peak - timing.lead;
+       }
        if (c.startCue === schedule) c.startCue = null;
-       timer = setTimeout(() => finish(session === s && s.connection === c),
+       const checkClock = () => {
+         if (session !== s || s.connection !== c || !s.audio) return finish(false);
+         const now = audibleClock(s.audio);
+         const remaining = (startAt - now) * 1000;
+         if (remaining <= 4) return finish({ peak });
+         timer = setTimeout(checkClock, Math.min(remaining, 100));
+       };
+       if (timing) checkClock();
+       else timer = setTimeout(() => finish(session === s && s.connection === c),
          Math.max(0, (startAt - s.audio.currentTime) * 1000));
      };
      c.cueCancels.add(cancel);
      c.startCue = schedule;
      expiry = setTimeout(cancel, (playbackLimitSeconds + 3) * 1000);
+     if (c.replyAudioEnd > audibleClock(s.audio)) schedule(c.replyAudioStart);
    });
  }
 
@@ -196,8 +352,18 @@
        (action && !explicit && !contextualActions.has(action)) ||
        (expression && !faceCues.has(expression))) return {played:false};
    if (c.directMotion && samePerformedMotion(c.directMotion.cue, action || expression)) return c.directMotion.result;
-   if (c.motionUsed || (explicit && directCue(c)?.action !== action)) return {played:false};
+   if (c.motionUsed || (explicit && directCue(c)?.action !== action)) {
+     // A late facial direction may refine a fallback without replaying the body.
+     if (globalThis.WAIFU_REACTIONS && expression && !explicit && !c.directMotion && c.performanceTrack && !c.performanceTrack.directed) {
+       markSpeechFace(c,{expression},"model");
+     }
+     return {played:false};
+   }
    c.motionUsed = true;
+   c.fallbackCancel?.();
+   if (globalThis.WAIFU_REACTIONS && s.audio) {
+     return queueAvatarCue(s, c, {action, expression}, explicit ? "explicit" : "contextual", tool.id);
+   }
    if (cueTool && (!explicit || expression)) {
      if (s.model === "gemini-live-1" && s.audio) {
        // Live 1 can wait for this response before sending the first audio frame.
@@ -213,12 +379,47 @@
    return dispatchCue(s, c, {action, expression}, explicit ? "explicit" : "contextual");
  }
 
- async function dispatchOnPlayback(s, c, cue, toolId) {
-   const playback = waitForPlayback(s, c);
+ // The mobile avatar can validate and preload a requested motion before Gemini
+ // speaks. A blocking tool must receive its answer before the first PCM packet.
+ async function queueAvatarCue(s, c, cue, provenance, toolId, fallback = false) {
+   const id = toolId || Symbol("motion");
+   const cancel = () => {
+     c.cueCancels.delete(cancel);
+     if (c.queuedCue === id) c.queuedCue = null;
+   };
+   c.cueCancels.add(cancel);
+   c.queuedCue = id;
+   markSpeechFace(c, cue, fallback ? "fallback" : provenance === "explicit" ? "explicit" : "model");
+   const playback = waitForPlayback(s, c, cue, fallback);
    try {
-     const target = await deadline(message(s, "WAIFU_AI_ACTION", {selectTarget:true}), 1500, "AVATAR_TIMEOUT");
-     if (!await playback || (toolId && !c.pendingTools.has(toolId) && c.queuedCue !== toolId)) return {played:false};
-     return dispatchCue(s, c, cue, "contextual", target.tabId);
+     const target = await deadline(message(s, "WAIFU_AI_ACTION", {
+       selectTarget:true, prepareCue:{...cue, provenance, voiceTurn:true}
+     }), 1500, "AVATAR_TIMEOUT");
+     if (!c.cueCancels.has(cancel) || session !== s || s.connection !== c) return {played:false};
+     playback.then(ready => {
+       if (!c.cueCancels.has(cancel)) return;
+       cancel();
+       if (ready && s.audio) {
+         const speechLeadMs = Math.max(0, (ready.peak - audibleClock(s.audio)) * 1000);
+         return dispatchCue(s, c, {...cue, voiceTurn:true, speechLeadMs}, provenance, target.tabId);
+       }
+     });
+     return provenance === "explicit" ? {played:true, queued:true} : {queued:true};
+   } catch {
+     cancel();
+     return {played:false, reason:"avatar_unavailable"};
+   }
+ }
+
+ async function dispatchOnPlayback(s, c, cue, toolId) {
+   const playback = waitForPlayback(s, c, cue);
+   try {
+     const target = await deadline(message(s, "WAIFU_AI_ACTION", {
+       selectTarget:true, prepareCue:globalThis.WAIFU_REACTIONS ? cue : undefined
+     }), 1500, "AVATAR_TIMEOUT");
+     const ready = await playback;
+     if (!ready || (toolId && !c.pendingTools.has(toolId) && c.queuedCue !== toolId)) return {played:false};
+     return dispatchCue(s, c, { ...cue, speechLeadMs: ready.speechLeadMs }, "contextual", target.tabId);
    } catch {
      return {played:false};
    }
@@ -232,19 +433,27 @@
  function sendMicrophone(s,samples){
   send(s.connection,{realtimeInput:{audio:{data:WAIFU_VOICE_AUDIO.encodePCM(samples),mimeType:'audio/pcm;rate=16000'}}});
  }
- function showListening(s) {
+ function showListening(s, level = 0) {
    const now = Date.now();
    if (now - (s.lastListeningCue || 0) < 350) return;
    s.lastListeningCue = now;
-   deliver(s, "WAIFU_AI_ACTION", {listening:true, userSpoke:true}).catch(() => {});
+   deliver(s, "WAIFU_AI_ACTION", {listening:true, userSpoke:true, micLevel:Math.min(1,level*10)}).catch(() => {});
  }
 
- function markMicSpeech(s, now) {
+ function markMicSpeech(s, now, level) {
    if (!s.lastMicSpeechAt || now - s.lastMicSpeechAt > 650) {
      s.speechRevision = (s.speechRevision || 0) + 1;
    }
    s.lastMicSpeechAt = now;
-   showListening(s);
+   showListening(s, level);
+ }
+
+ function interruptReply(s) {
+   clearPlayback(s);
+   const c = s.connection;
+   c.outputTranscript = "";
+   c.turnCompleted = false;
+   deliver(s, "WAIFU_VOICE_SESSION_INTERRUPT").catch(() => {});
  }
 
  function captureMicrophone(s, samples) {
@@ -255,7 +464,7 @@
      for (const frame of s.bargeFrames || []) sendMicrophone(s, frame);
      s.bargeFrames = null;
      s.listeningFrames = speaking ? Math.min(2, (s.listeningFrames || 0) + 1) : 0;
-     if (s.listeningFrames >= 2) markMicSpeech(s, now);
+     if (s.listeningFrames >= 2) markMicSpeech(s, now, level);
      else if (!speaking) s.micFloor = (s.micFloor || 0) * .96 + level * .04;
      sendMicrophone(s, samples);
      return;
@@ -268,7 +477,7 @@
      if (aboveEcho) {
        s.bargeUntil = now + 320;
        s.lastBargeAt = now;
-       markMicSpeech(s, now);
+       markMicSpeech(s, now, level);
      }
      sendMicrophone(s, aboveEcho ? samples : silentMicrophone(s, samples.length));
      return;
@@ -279,7 +488,14 @@
      if (s.bargeFrames.length >= 3) {
        s.bargeUntil = now + 320;
        s.lastBargeAt = now;
-       markMicSpeech(s, now);
+       // Once the echo gate confirms the user is speaking, stop the local
+       // audio and gesture together. Discard in-flight chunks of that reply.
+       if (globalThis.WAIFU_REACTIONS && s.sources.size && s.connection) {
+         const c = s.connection;
+         c.discardReply = c.replyAudioEnd != null;
+         interruptReply(s);
+       }
+       markMicSpeech(s, now, level);
        for (const frame of s.bargeFrames) sendMicrophone(s, frame);
        s.bargeFrames = null;
      }
@@ -295,14 +511,10 @@
  }
 
  const endpoint = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained";
- const openingStyles = {
-   seraphina: 'Call them "bestie" and open with the warmth of an affectionate close friend. Ask an easy question to catch up.',
-   gothic_red: "Greet them as their eager little sister. Use your configured form of address, share a playful teaser or ask what they are working on, then give them room to answer.",
-   demon_queen: 'Address them as "puny mortal" in a dry, imperious voice. Treat this call as a royal audience and invite them to state their business.'
- };
  const retryLimitMs = 90000;
  const playbackLimitSeconds = 60;
  let session;
+ let previousFishProof;
 
  function deliver(s, type, extra = {}) {
    return chrome.runtime.sendMessage({ ...extra, type, intentId: s.id, character: s.character });
@@ -310,8 +522,8 @@
 
  function report(s, state, notice = "", code, retryAt) {
    if (session !== s) return;
-   const micReady = Boolean(s.stream?.getAudioTracks().some(track => track.readyState === "live"));
-   s.status = { ok: true, state, notice, code, retryAt, micReady, intentId: s.id };
+   const micReady = Boolean(s.stopFloatingInput || s.stream?.getAudioTracks().some(track => track.readyState === "live"));
+   s.status = { ok: true, state, notice, code, retryAt, micReady, serverMetered:s.model === fishModel, intentId: s.id };
    deliver(s, "WAIFU_OFFSCREEN_STATUS", s.status).catch(() => {});
  }
 
@@ -371,6 +583,8 @@
    clearAvatarCues(s.connection);
    if (s.connection) {
      s.connection.replyAudioStart = s.connection.replyAudioEnd = null;
+     s.connection.speechTiming = null;
+     s.connection.performanceTrack = null;
      s.connection.pendingSpokenCheck = null;
      s.connection.playedDurationSec = 0;
    }
@@ -380,15 +594,20 @@
      source.disconnect();
    }
    s.sources.clear();
+   s.mouthFrames = [];
    s.nextAudio = 0;
    s.playbackEndedAt = Date.now();
-   deliver(s, "WAIFU_AI_ACTION", { mouthOpen: 0 }).catch(() => {});
+   s.lastSpeechFace = null;
+   s.lastMouth = 0;
+   deliver(s, "WAIFU_AI_ACTION", { mouthOpen: 0, speechFace:null }).catch(() => {});
  }
 
  function closeAudio(s) {
    clearPlayback(s);
    clearInterval(s.audioMonitor);
    s.audioMonitor = null;
+   s.stopFloatingInput?.();
+   s.stopFloatingInput = null;
    if (s.capture) {
      s.capture.port.onmessage = null;
      s.capture.onprocessorerror = null;
@@ -419,6 +638,8 @@
    c.ready = false;
    clearTimeout(c.handshakeTimer);
    clearTimeout(c.renewalTimer);
+   clearTimeout(c.fishWatchdog);
+   if (c.fish) send(c,{endFish:true});
    c.socket.close();
  }
 
@@ -464,6 +685,14 @@
    return repeatedPacket;
  }
 
+ const replyBufferSeconds = .25;
+
+ function audibleClock(audio) {
+   const output = audio.getOutputTimestamp?.();
+   if (!output?.performanceTime) return audio.currentTime;
+   return Math.min(audio.currentTime, output.contextTime + (performance.now() - output.performanceTime) / 1000);
+ }
+
  function play(s, data, mime) {
    const pcm = WAIFU_VOICE_AUDIO.decodePCM(data);
    if (!pcm.length || !s.audio) return;
@@ -477,7 +706,11 @@
    source.buffer = buffer;
    source.connect(s.analyser);
    const conn = s.connection;
-   const startAt = Math.max(s.audio.currentTime + .015, s.nextAudio);
+   // Buffer once per reply, including leading silence. Keep subsequent packets
+   // contiguous, even if the network delivers a burst of small fragments.
+   const first = conn?.replyAudioStart == null;
+   const delay = first && globalThis.WAIFU_REACTIONS ? replyBufferSeconds : .015;
+   const startAt = Math.max(s.audio.currentTime + delay, s.nextAudio);
    s.nextAudio = startAt + buffer.duration;
    s.sources.add(source);
    source.onended = () => {
@@ -489,14 +722,31 @@
      }
      if (session === s && !s.sources.size) {
        s.playbackEndedAt = Date.now();
-       deliver(s, "WAIFU_AI_ACTION", { mouthOpen: 0 }).catch(() => {});
+       if (!globalThis.WAIFU_REACTIONS) deliver(s, "WAIFU_AI_ACTION", { mouthOpen: 0 }).catch(() => {});
      }
    };
    source.start(startAt);
+   if (globalThis.WAIFU_REACTIONS && conn) {
+     // The analyser runs ahead of the speaker. Sample the queued PCM on the
+     // output clock so lip movement follows the sound, including short pauses.
+     s.mouthFrames ??= [];
+     const track = performanceFor(conn);
+     track.start ??= startAt;
+     s.mouthFrames.push({startAt, end:s.nextAudio, pcm, rate, track});
+   }
    if (s.connection) {
      s.connection.replyAudioStart ??= startAt;
      s.connection.replyAudioEnd = s.nextAudio;
+     if (globalThis.WAIFU_REACTIONS) {
+       s.connection.speechTiming ??= WAIFU_VOICE_AUDIO.speechTiming();
+       s.connection.speechTiming.add(pcm, rate, startAt);
+     }
      s.connection.startCue?.(startAt);
+     if (globalThis.WAIFU_REACTIONS && conn.speechTiming.target(false) != null) {
+       conn.performanceTrack.onset ??= conn.speechTiming.target(false);
+       if (!conn.motionUsed) scheduleReplyCue(s, conn);
+       s.hasSpoken = true;
+     }
    }
  }
 
@@ -527,7 +777,7 @@
  }
 
  function repairAudio(s, audio) {
-   if (session !== s || s.audio !== audio || s.repairingAudio || !s.capture) return;
+   if (session !== s || s.audio !== audio || s.repairingAudio || !(s.capture || s.stopFloatingInput)) return;
    s.repairingAudio = true;
    diagnostic(s, "audio", "AUDIO_STALLED", s.connection);
    s.pending = null;
@@ -540,20 +790,21 @@
 
  function ensureAudio(s) {
    if (s.audioTask) return s.audioTask;
-   if (s.audio && s.capture) return Promise.resolve(true);
+   if (s.audio && (s.capture || s.stopFloatingInput)) return Promise.resolve(true);
    s.audioTask = (async () => {
+     const floating = globalThis.openFloatingInput && document.hidden && !s.stream;
      let stream;
      try {
-       stream = await captureStream(s);
+       if (!floating) stream = await captureStream(s);
      } catch (error) {
        error.stage = "microphone";
        throw error;
      }
-     if (session !== s || !stream) return false;
+     if (session !== s || (!floating && !stream)) return false;
      const audio = s.audio = new AudioContext({ sampleRate: 16000 });
      await deadline(audio.resume(), 4000, "AUDIO_START_TIMEOUT");
      if (session !== s || s.audio !== audio) return false;
-     await deadline(audio.audioWorklet.addModule(chrome.runtime.getURL("popup/voice-capture.js")), 5000, "WORKLET_TIMEOUT");
+     if (!floating) await deadline(audio.audioWorklet.addModule(chrome.runtime.getURL("popup/voice-capture.js")), 5000, "WORKLET_TIMEOUT");
      if (session !== s || s.audio !== audio) return false;
      if (audio.sampleRate !== 16000) throw Object.assign(Error("Unsupported audio format"), { code: "AUDIO_FORMAT" });
 
@@ -569,17 +820,15 @@
      analyser.connect(compressor);
      compressor.connect(audio.destination);
      const samples = new Float32Array(analyser.fftSize);
-     let previous = 0;
-     const input = s.input = audio.createMediaStreamSource(stream);
-     const capture = s.capture = new AudioWorkletNode(audio, "voice-capture");
+     s.lastMouth = 0;
+     s.lastSpeechFace = null;
      s.lastFrame = Date.now();
      s.nextAudio = 0;
-     capture.onprocessorerror = () => repairAudio(s, audio);
      audio.onstatechange = () => {
        if (session === s && s.audio === audio && audio.state !== "running") audio.resume().catch(() => {});
      };
-     capture.port.onmessage = ({ data }) => {
-       if (session !== s || s.capture !== capture) return;
+     const receive = data => {
+       if (session !== s || s.audio !== audio) return;
        s.lastFrame = Date.now();
        const c = s.connection;
        if (!c?.ready || c.socket.readyState !== WebSocket.OPEN) return;
@@ -591,8 +840,18 @@
        c.congestedAt = null;
        captureMicrophone(s, data);
      };
-     input.connect(capture);
-     capture.connect(audio.destination);
+     if (floating) {
+       const stop = await globalThis.openFloatingInput(receive, () => repairAudio(s,audio));
+       if (session !== s || s.audio !== audio) { stop(); return false; }
+       s.stopFloatingInput = stop;
+     } else {
+       const input = s.input = audio.createMediaStreamSource(stream);
+       const capture = s.capture = new AudioWorkletNode(audio, "voice-capture");
+       capture.onprocessorerror = () => repairAudio(s, audio);
+       capture.port.onmessage = ({data}) => receive(data);
+       input.connect(capture);
+       capture.connect(audio.destination);
+     }
      s.audioMonitor = setInterval(() => {
        if (session !== s || s.audio !== audio) return;
        if (Date.now() - s.lastFrame > 6000) {
@@ -601,11 +860,16 @@
        }
        analyser.getFloatTimeDomainData(samples);
        s.speakerLevel = rms(samples);
-       const mouth = s.sources.size ? Math.min(1, Math.max(0, (s.speakerLevel - .012) * 8)) : 0;
-       if (Math.abs(mouth - previous) < .04 && !(previous && mouth === 0)) return;
-       previous = mouth;
-       deliver(s, "WAIFU_AI_ACTION", { mouthOpen: mouth }).catch(() => {});
-     }, 40);
+       const frame = globalThis.WAIFU_REACTIONS && s.mouthFrames
+         ? playbackFrame(s, audibleClock(audio))
+         : {mouthOpen:s.sources.size ? Math.min(1,Math.max(0,(s.speakerLevel-.012)*8)) : 0};
+       const mouth = frame.mouthOpen;
+       if (Math.abs(mouth - s.lastMouth) < .03 && !(s.lastMouth && mouth === 0) &&
+           s.lastSpeechFace === frame.speechFace) return;
+       s.lastMouth = mouth;
+       s.lastSpeechFace = frame.speechFace;
+       deliver(s, "WAIFU_AI_ACTION", frame).catch(() => {});
+     }, 25);
      return true;
    })().finally(() => { s.audioTask = null; });
    return s.audioTask;
@@ -663,6 +927,18 @@
      return;
    }
    if (session !== s || s.connection !== c) return;
+   if (c.fish && [4002,4003,4004,4009,4010,4012].includes(data.fishClose)) {
+     c.fishClose = data.fishClose;
+     return;
+   }
+   if (c.fish && (data.setupComplete || data.buddyBalance)) {
+     if (typeof data.fishProof==="string" && data.fishProof.length===36) previousFishProof=data.fishProof;
+     clearTimeout(c.fishWatchdog);
+     c.fishWatchdog = setTimeout(()=>{
+       if (session===s && s.connection===c && c.ready)
+         retryConnection(s,"Voice stopped responding. Reconnecting…","VOICE_TIMEOUT");
+     },35000);
+   }
    if (data.buddyBalance && c.relay) {
      deliver(s, "WAIFU_VOICE_BALANCE", { balance: data.buddyBalance }).catch(() => {});
      if (data.buddyBalance.exhausted) pause(s, "VOICE_LIMIT", "Your voice time is used up.");
@@ -681,12 +957,14 @@
      clearTimeout(c.handshakeTimer);
      c.ready = true;
      c.readyAt = Date.now();
-     const style = openingStyles[c.character];
-     if (!s.hasConnected && style) {
+     s.leaseRetry = false;
+     if (c.fish && !s.hasConnected && data.journalOpening?.entryDate) s.pendingJournalOpening = data.journalOpening;
+     c.openingMood = data.openingMood ?? s.openingMood;
+     if (!s.hasConnected) {
        send(c, {
          clientContent: {
            turns: [{ role: "user", parts: [{
-             text: "A new voice call has just started. Speak first with one short, fresh opening, then let the listener answer. Prefer the approved openingId follow-up if available, keeping this speaking style. " + style
+             text: "A new voice call has just started. Speak first in English with one fresh line that fits our context. No preamble or tool for the opening. Let me answer."
            }] }],
            turnComplete: true
          }
@@ -707,6 +985,10 @@
    if (typeof outText === "string" && outText.trim()) {
      const prev = c.outputTranscript || "";
      c.outputTranscript = (outText.startsWith(prev) ? outText : prev + outText).slice(0, 1200);
+     if (globalThis.WAIFU_REACTIONS && !content.interrupted && !c.discardReply) {
+       const expression = WAIFU_REACTIONS.speechEmotion(c.outputTranscript);
+       if (expression) markSpeechFace(c,{expression},"words");
+     }
      tryConfirmJournalHeard(s, c);
    }
    if (content?.interimInputTranscription?.text) {
@@ -725,13 +1007,13 @@
      showListening(s);
    }
    if (transcription?.finished === true) c.transcriptFinished = true;
+   if (chrome.runtime.id === "android-assistant" && !content?.interrupted &&
+       (transcription?.finished || data.voiceActivity?.type === "ACTIVITY_END")) {
+     deliver(s, "WAIFU_AI_ACTION", {waitingForReply:true}).catch(() => {});
+   }
    if (content?.interrupted) {
-     if (!s.sources.size || Date.now() - (s.lastBargeAt || 0) < 1800) {
-       clearPlayback(s);
-       c.outputTranscript = "";
-       c.turnCompleted = false;
-       deliver(s, "WAIFU_VOICE_SESSION_INTERRUPT").catch(() => {});
-     }
+     if (!s.sources.size || Date.now() - (s.lastBargeAt || 0) < 1800) interruptReply(s);
+     c.discardReply = false;
      c.motionUsed = Boolean(c.directMotion);
    }
 
@@ -752,6 +1034,12 @@
      c.handledTools.add(tool.id);
      if (c.handledTools.size > 64) c.handledTools.delete(c.handledTools.values().next().value);
      c.pendingTools.add(tool.id);
+     // Persist alongside an existing gesture without delaying playback or asking for another reply.
+     if (!c.fish && tool.name === "perform_companion_cue" && (tool.args?.mood || tool.args?.summary) && !c.checkpointUsed) {
+       c.checkpointUsed = true;
+       const {mood,cause,summary} = tool.args;
+       message(s, "WAIFU_SAVE_MEMORY_NOTE", {tool:"checkpoint",args:{mood,cause,summary}}).catch(() => {});
+     }
      const journalTool = tool.name === "lookup_character_journal";
      const memoryTool = ["remember_user_note","search_memory","forget_memory","schedule_reminder"].includes(tool.name);
      const writeKey = tool.name === "remember_user_note" ? "memoryWriteUsed" : tool.name === "schedule_reminder" ? "reminderUsed" : null;
@@ -771,9 +1059,9 @@
        ] } });
      }).catch(() => {});
    }
-   const audioParts = (content?.modelTurn?.parts || [])
+   const audioParts = (c.discardReply || content?.interrupted ? [] : (content?.modelTurn?.parts || []))
      .filter(part => part.inlineData?.data && part.inlineData.mimeType?.startsWith("audio/pcm"));
-   if (audioParts.length && !c.motionUsed) {
+   if (audioParts.length && !c.motionUsed && !globalThis.WAIFU_REACTIONS) {
      const cue = contextualCue(c);
      if (cue) {
        c.motionUsed = true;
@@ -785,6 +1073,7 @@
      catch { diagnostic(s, "audio", "INVALID_PCM", c); }
    }
    if (content?.turnComplete) {
+     c.discardReply = false;
      // A tool-only boundary can precede the spoken reply on Live 1.
      if (c.queuedCue && c.startCue && !c.replyAudioEnd) return;
      if (s.pendingJournalOpening && (c.outputTranscript || "").trim()) {
@@ -792,17 +1081,22 @@
        c.pendingSpokenCheck = { transcript: c.outputTranscript, completed: true };
        tryConfirmJournalHeard(s, c);
      }
+     c.commitFallback?.();
      c.outputTranscript = "";
      c.turnCompleted = false;
      // A late cue can still join speech already buffered for this reply.
-     const audibleUntil = s.audio && c.replyAudioEnd - s.audio.currentTime;
-     c.startCue?.(audibleUntil > .08 ? Math.max(s.audio.currentTime, c.replyAudioStart) : null);
+     const audibleUntil = s.audio && c.replyAudioEnd - audibleClock(s.audio);
+     c.startCue?.(audibleUntil > 0 ? c.replyAudioStart : null, true);
+     c.fallbackCancel = null;
+     c.queuedCue = null;
+     c.speechTiming = null;
+     c.performanceTrack = null;
      c.replyAudioStart = c.replyAudioEnd = null;
      c.replyLeadSeen = c.replayedReply = false;
      c.lastAudioPacket = null;
      c.interimTranscript = "";
      c.motionUsed = false;
-     c.memoryWriteUsed = c.reminderUsed = false;
+     c.checkpointUsed = c.memoryWriteUsed = c.reminderUsed = false;
      c.directMotion = null;
      c.transcriptFinished = false;
      c.transcript = "";
@@ -811,27 +1105,32 @@
 
  function attachSocket(s, ticket, handle) {
    disposeConnection(s);
-   const socket = new WebSocket((ticket.relayUrl || endpoint) + "?access_token=" + encodeURIComponent(ticket.token));
+   const fish = ticket.model === fishModel;
+   const socket = new WebSocket(fish ? fishEndpoint : (ticket.relayUrl || endpoint) + "?access_token=" + encodeURIComponent(ticket.token));
    socket.binaryType = "arraybuffer";
    const c = s.connection = {
-     socket, relay: Boolean(ticket.relayUrl), requestId: ticket.requestId, character: s.character,
+     socket, fish, relay: fish || Boolean(ticket.relayUrl), requestId: ticket.requestId, character: s.character,
      attemptedResume: Boolean(handle), ready: false, pendingTools: new Set(), handledTools: new Set(),
      cueCancels: new Set(),
      messages: Promise.resolve()
    };
    const expiresAt = Date.parse(ticket.expiresAt);
-   c.renewalTimer = setTimeout(() => {
+   if (!fish) c.renewalTimer = setTimeout(() => {
      if (session === s && s.connection === c) connect(s, true);
    }, Math.max(0, expiresAt - Date.now() - 45000));
    c.handshakeTimer = setTimeout(() => {
      if (session !== s || s.connection !== c) return;
      diagnostic(s, "socket", "HANDSHAKE_TIMEOUT", c);
      if (c.attemptedResume) s.handle = null;
+     if (fish) s.geminiFallback = true;
      retryConnection(s, "Voice setup timed out. Reconnecting…", "HANDSHAKE_TIMEOUT");
-   }, 15000);
+   }, fish ? 21000 : 15000);
    socket.onopen = () => {
      if (session === s && s.connection === c) {
-       send(c, { setup: { model: `models/${ticket.model}`, inputAudioTranscription: {}, generationConfig: { responseModalities: ["AUDIO"] } } });
+       if (fish) return send(c, {...ticket.fishAuth,previousProof:previousFishProof,leaseVersion:1});
+       send(c, { setup: { model: `models/${ticket.model}`, inputAudioTranscription: {},
+         ...(globalThis.WAIFU_REACTIONS && !s.skipOutputText ? {outputAudioTranscription:{}} : {}),
+         generationConfig: { responseModalities: ["AUDIO"] } } });
      }
    };
    socket.onmessage = event => {
@@ -848,9 +1147,29 @@
      clearTimeout(c.renewalTimer);
      c.messages.finally(() => {
        if (session !== s || s.connection !== c) return;
-       diagnostic(s, "socket", "SOCKET_CLOSED", c, event.code);
-       if ((c.attemptedResume && !c.readyAt) || event.code === 1007 || event.code === 1008) s.handle = null;
-       if (c.relay && event.code === 4002) {
+       const closeCode = c.fishClose || event.code;
+       diagnostic(s, "socket", "SOCKET_CLOSED", c, closeCode);
+       // Older locked tokens may reject the optional output transcript.
+       // Retry with the original audio-only setup and retain gesture cues.
+       if (!c.readyAt && (closeCode === 1007 || closeCode === 1008)) s.skipOutputText = true;
+       if ((c.attemptedResume && !c.readyAt) || closeCode === 1007 || closeCode === 1008) s.handle = null;
+       if (fish && closeCode === 4009) {
+         if (s.hasConnected && !s.leaseRetry) {
+           s.leaseRetry = true;
+           return retryConnection(s,"Waiting for the previous call to close…","VOICE_BUSY");
+         }
+         return pause(s,"VOICE_BUSY","This account has an active voice call. End it or wait up to 45 seconds after a disconnect.");
+       }
+       if (fish && closeCode === 4012)
+         return retryConnection(s,"Restoring your voice connection…","VOICE_RENEW");
+       if (fish && (closeCode === 4003 || closeCode === 4004)) {
+         pause(s,closeCode === 4004 ? "VOICE_LIMIT" : "AUTH_REQUIRED",
+           closeCode === 4004 ? "Voice session limit reached. Try again later." : "Check your membership or close voice on your other device.");
+         return;
+       }
+       // Never change providers to bypass an account or quota denial.
+       if (fish && (!c.readyAt || closeCode === 4010)) s.geminiFallback = true;
+       if (c.relay && closeCode === 4002) {
          pause(s, "VOICE_LIMIT", "Your voice time is used up.");
          return;
        }
@@ -876,11 +1195,14 @@
      const handle = s.handle;
      stage = "ticket";
      const ticket = await deadline(message(s, "CLOUD_VOICE_TOKEN", {
-       motionVersion: 4, liveModel: handle ? s.model : "gemini-live-1", resumptionHandle: handle,
+       motionVersion: 4, geminiFallback:Boolean(s.geminiFallback), liveModel: handle ? s.model : "gemini-live-1", resumptionHandle: handle,
        journalVersion: 1, journalReconnect: Boolean(s.hasConnected)
      }), 29000, "TICKET_TIMEOUT");
      if (!current()) return;
-     if (!["gemini-live-1", "gemini-3.8-live"].includes(ticket.model) || !ticket.token ||
+     if (ticket.model === fishModel) {
+       if (chrome.runtime.id !== "android-assistant" || !ticket.fishAuth?.authorization || !ticket.fishAuth?.options ||
+           handle || s.geminiFallback) throw Object.assign(Error("Invalid voice route"),{code:"INVALID_TICKET"});
+     } else if (!["gemini-live-1", "gemini-3.8-live"].includes(ticket.model) || !ticket.token ||
          !Number.isFinite(Date.parse(ticket.expiresAt)) || Date.parse(ticket.expiresAt) <= Date.now() ||
          (ticket.newSessionExpiresAt && Date.parse(ticket.newSessionExpiresAt) <= Date.now())) {
        throw Object.assign(Error("Invalid voice ticket"), { code: "INVALID_TICKET" });
@@ -902,6 +1224,7 @@
        return connect(s, renewal);
      }
      s.model = ticket.model;
+     s.openingMood = ticket.openingMood;
      if (!s.hasConnected && !renewal && ticket.journalOpening?.entryDate) {
        s.pendingJournalOpening = ticket.journalOpening;
      }
@@ -965,6 +1288,7 @@
    s.pendingJournalOpening = null;
    s.journalMarkInFlight = false;
    s.lastReplyLead = null;
+   s.hasSpoken = false;
    s.lastMicSpeechAt = 0;
    s.pending = null;
    s.handle = null;

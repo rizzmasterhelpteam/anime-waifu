@@ -1,7 +1,7 @@
 {
   "name": "anime-buddy-android",
   "private": true,
-  "version": "0.0.1",
+  "version": "0.0.6",
   "type": "module",
   "scripts": {
     "dev": "node scripts/sync-shared.mjs && vite --host 127.0.0.1",

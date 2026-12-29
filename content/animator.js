@@ -47,12 +47,34 @@
   const VOICE_CHEEKS = {
     seraphina: {x:[180, 280], y:185, color:"235,70,110"},
     gothic_red: {x:[182, 266], y:205, color:"225,45,75"},
-    demon_queen: {x:[177, 267], y:248, color:"224,73,105"}
+    demon_queen: {x:[181, 263], y:251, color:"224,73,105"}
+  };
+  // Registered idle and closed eye regions [x, y, width, height, sourceX, sourceY].
+  // Use the unobstructed eye for winks. Riha's second lid mirrors her first.
+  const EXPRESSION_LIDS = {
+    seraphina: [[229,139,70,51,214,143]],
+    gothic_red: [[229,154,72,52,233,162],[138,165,67,52,142,157]],
+    demon_queen: [[231,209,71,40,234,230],[138,211,71,40,234,230]]
+  };
+  // Stay just inside the painted lash line. Red highlights in the lash and
+  // hair otherwise get mistaken for iris pixels during a sideways glance.
+  const RED_GAZE_PATHS = {
+    demon_queen: [
+      "M162 226 Q186 227 204 233 Q201 247 181 244 Q166 243 162 226Z",
+      "M237 233 Q254 226 277 225 Q273 244 256 243 Q239 244 237 233Z"
+    ],
+    gothic_red: [
+      "M154 185 Q171 172 190 180 Q199 189 191 201 Q182 211 166 201Z",
+      "M237 182 Q252 167 282 172 Q279 197 261 198 Q244 199 237 182Z"
+    ]
   };
   const SPEECH_ART = {
-    seraphina: { idle: [222, 209], open: [222, 208], width: 46, height: 30 },
-    gothic_red: { idle: [220, 228], open: [220, 224], victory: [219, 218], width: 50, height: 35 },
-    demon_queen: { idle: [220, 261], width: 44, height: 28 }
+    seraphina: { idle: [222, 209], open: [222, 208], width: 46, height: 30,
+      think:[206,208], celebrate:[206,206], walk:[161,213] },
+    gothic_red: { idle: [220, 228], open: [220, 224], victory: [219, 218], width: 50, height: 35,
+      think:[204,224], celebrate:[218,223], walk:[168,217], pass:[168,215] },
+    demon_queen: { idle: [220, 261], width: 44, height: 28,
+      think:[223,266], celebrate:[232,233], wave:[238,318], walk:[158,276], pass:[158,274] }
   };
 
   function clamp(val, min, max) {
@@ -442,7 +464,7 @@
         ? root.WAIFU_SHARED.getSpriteFiles(this.modelKey)
         : SPRITE_FILE_MAP;
       const defaultIdle = spriteFiles.idle;
-      if (/^(dance_[0-4]|staffStamp_[0-2]|wingFlare_[0-2])$/.test(poseId) && modelKey === "demon_queen") {
+      if (/^(staffStamp_[0-2]|wingFlare_[0-2])$/.test(poseId) && modelKey === "demon_queen") {
         spriteFiles[poseId] = `assets/sprites/demon-queen/${poseId}.png`;
       }
       const filePath = spriteFiles[poseId] || defaultIdle;
@@ -499,9 +521,7 @@
       // the previous one by an animation tick while the new atlas loads.
       this.danceWasPlaying=false;
       if (this.modelKey === "demon_queen") {
-        const frames = await Promise.all(Array.from({ length: 5 }, (_, i) => this.loadSpriteDirect(`dance_${i}`)));
-        if (frames.some(frame => !frame)) throw Error("Dance sprites unavailable");
-        return 8;
+        throw Error("Riha refuses to dance.");
       }
       if(!root.WAIFU_DANCE)throw Error('Reload the extension to load dance playback');
       this.dancePlayer??=new root.WAIFU_DANCE.SpriteDance();
@@ -526,6 +546,8 @@
       this.loadingPromises.clear();
       this.batchLoadPromise = null;
       this.eyeRigs.clear();
+      this.expressionLids=null;
+      this.gazeMask=null;
       this.speechMouthOpen = 0;
       this.speechPlates?.clear();
       this.mouthOpenWeight = 0;
@@ -561,10 +583,100 @@
     }
 
     setExpression(name, weight = 1.0) {
+      this.gestureFace = name && name !== "neutral" && weight > 0 ? name : null;
+      this.transitionFace(this.gestureFace || this.playbackFace, this.gestureFace ? weight : .92);
+    }
+
+    setSpeechFrame(openness, face) {
+      // Packet gaps close the jaw immediately, but should not reset the
+      // eyes and then re-apply the same expression one frame later.
+      if(!face && !openness && this.conversationMode && this.playbackFace){
+        this.faceReleaseAt ??= performance.now()+120;
+        this.setMouthOpen(0);
+        return;
+      }
+      this.faceReleaseAt=null;
+      face = face || null;
+      if (face !== this.playbackFace) {
+        if (face && this.playbackFace) {
+          // A second phrase can arrive before the first gesture's timer
+          // expires. Let the new delivery take over without a second action.
+          if (this.gestureFace !== "wink" && this.gestureFace !== "eye_roll") this.gestureFace=null;
+          this.reactionPlayer?.releaseSpeechPose?.(performance.now());
+          // Hide the change between two different eye drawings in a natural
+          // blink. Never interrupt a wink, held pose, or closely spaced cue.
+          const now=performance.now();
+          if(this.conversationMode && this.currentPose==="idle" && !this.reducedMotion?.matches &&
+              !this.gestureFace && !this.reactionPlayer?.active && !this.touchPlayer?.active &&
+              now-this.blinkUntil>1550 && now-(this.expressionStartedAt??0)>900){
+            this.nextBlinkAt=now+35;
+          }
+        }
+        this.playbackFace = face;
+        if (!this.gestureFace) this.transitionFace(face, .92);
+      }
+      if (openness > .06) this.voiceListenUntil = 0;
+      this.setMouthOpen(openness);
+    }
+
+    resetSpeechFrame() {
+      this.faceReleaseAt=null;
+      this.playbackFace=null;
+      this.speechMouthOpen=0;
+      this.delivery=null;
+      this.voiceListenUntil=0;
+      this.listenBeganAt=null;
+      this.setMouthOpen(0);
+      this.setExpression("neutral",0);
+    }
+
+    // The mouth follows individual syllables. Posture follows breath groups,
+    // with one accented movement on entry or a stressed word after a dip.
+    // All times are on the render clock so 30 and 60 Hz share the same arcs.
+    updateDelivery(now, dt) {
+      if (!this.conversationMode || !this.reactionPlayer || this.reducedMotion?.matches) {
+        this.delivery=null;
+        return;
+      }
+      const red=this.modelKey==="gothic_red", queen=this.modelKey==="demon_queen";
+      const d=this.delivery ??= {lastVoice:-Infinity, accent:-Infinity, level:0,
+        roll:0, focus:0, strength:0, sign:1};
+      const mouth=this.speechMouthOpen, gap=now-d.lastVoice;
+      const face=this.playbackFace;
+      const thoughtful=face==="concern" || face==="thinking" || face==="shy" || face==="blush" || face==="embarrassed";
+      const firm=face==="mad" || face==="proud" || face==="pout";
+      const voiced=face && mouth>.13;
+      const tempo=red?1.16:queen?.83:1;
+      if(voiced){
+        const phrase=gap>255;
+        const stress=mouth>.51 && mouth>d.level+.21;
+        if((phrase || stress) && now-d.accent>560/tempo){
+          d.accent=now;
+          d.sign=firm || face==="surprised" ? 1 : thoughtful ? -1 : -d.sign;
+          d.strength=(red?.024:queen?.013:.018)*(phrase?1:.74)*(thoughtful?.7:1);
+        }
+        d.lastVoice=now;
+      }
+      d.level+=(mouth-d.level)*(1-Math.exp(-dt*5));
+      const age=(now-d.accent)*tempo;
+      const arc=age<440 ? Math.sin(Math.PI*age/440)**2 : 0;
+      const ease=1-Math.exp(-dt*13);
+      const stance=firm?.012:thoughtful?-.013:face==="surprised"?.016:0;
+      const target=face ? (stance + d.sign*d.strength*arc) * (red?1.06:queen?.86:1) : 0;
+      d.roll+=(target-d.roll)*ease;
+      // Glance aside briefly in a thinking pause and meet the listener again.
+      // Keep deliberate eye rolls, winks and pointer input in control.
+      const aside=face && !voiced && gap>95 && gap<580 && !firm && face!=="laugh";
+      d.focus+=((aside?(red?-.32:queen?.18:.24):0)-d.focus)*ease;
+    }
+
+    transitionFace(name, weight) {
       const next = name || "neutral";
       const now = performance.now();
       this.updateExpression(now);
-      const target=next==="neutral"?0:clamp(Number(weight)||0,0,1);
+      const strength=clamp(Number(weight)||0,0,1);
+      // Even a subtle wink has to close all the way before it opens.
+      const target=next==="neutral" ? 0 : next==="wink" && strength>0 ? 1 : strength;
       const previous=this.visibleExpression||"neutral";
       if (next===this.apiExpression && target===this.apiExpressionWeight) return;
       if(next!=="neutral"&&previous!==next)this.expressionStartedAt=now;
@@ -580,7 +692,7 @@
       } else {
         this.blushWeight = 0;
       }
-      if (!this.microMotion || this.paused) this.renderFrame(performance.now());
+      if (!this.motionLoopEnabled && !this.paused) this.renderFrame(performance.now());
     }
 
     updateExpression(now) {
@@ -593,6 +705,18 @@
         this.visibleExpressionWeight=tr.from*(1-smooth(age/tr.release));
       }else{
         this.visibleExpression=tr.next==="neutral"?tr.previous:tr.next;
+        // A wink plays once even when speech holds the same expression.
+        if (tr.next === "wink") {
+          const elapsed = age - tr.release;
+          const closing = smooth(elapsed / 90);
+          const opening = smooth((elapsed - 185) / 115);
+          this.visibleExpressionWeight = closing * (1 - opening);
+          if (opening === 1) {
+            this.visibleExpression = "neutral";
+            this.expressionTransition = null;
+          }
+          return;
+        }
         const t=smooth((age-tr.release)/(tr.next==="neutral"?215:175));
         const from=tr.release?0:tr.from;
         this.visibleExpressionWeight=from+(tr.target-from)*t;
@@ -602,17 +726,27 @@
 
     setMouthOpen(weight = 0) {
       this.mouthOpenWeight = clamp(Number(weight) || 0, 0, 1);
-      if (!this.microMotion || this.paused) this.renderFrame(performance.now());
+      if (!this.motionLoopEnabled && !this.paused) this.renderFrame(performance.now());
     }
 
     showVoiceListening() {
-      if (this.conversationMode && !this.paused) {
+      if (this.conversationMode && !this.paused && !this.playbackFace) {
         const now = performance.now();
+        if(!(now<this.voiceListenUntil))this.listenBeganAt=now;
         this.voiceListenUntil = now + 1250;
-        if (!this.behavior && !this.touchPlayer?.active && this.walkAmount < .12 && !(now < this.voiceAction?.until)) {
+        // Riha's eyebrow-raise listen cue responds right away; others wait briefly
+        // so tiny mic pops don't trigger a full gesture.
+        const listenDelay = this.modelKey === "demon_queen" ? 80 : 180;
+        if (now-this.listenBeganAt>=listenDelay && !this.behavior && !this.touchPlayer?.active && this.walkAmount < .12 && !(now < this.voiceAction?.until)) {
           this.reactionPlayer?.listen(now);
         }
       }
+    }
+
+    prepareSpeech(pose) {
+      this.voiceListenUntil=0;
+      if(this.reactionPlayer?.active?.listening && pose!=="listen")this.reactionPlayer.settle(performance.now());
+      if(pose)this.reactionPlayer?.loadMotion(pose);
     }
 
     setConversationMode(enabled) {
@@ -624,8 +758,7 @@
         if (this.reactionPlayer?.active?.listening) this.reactionPlayer.cancel();
         this.voiceListenUntil = 0;
         this.voiceListenWeight = 0;
-        this.speechMouthOpen = 0;
-        this.setMouthOpen(0);
+        this.resetSpeechFrame();
         if (!this.microMotion) this.stopLoop();
       }
     }
@@ -645,7 +778,7 @@
         // Use the existing authored bend, take-off, tucked legs and landing
         // instead of levitating the normal standing drawing.
         this.voiceAction=null;
-        this.touchPlayer.play("double_tap",{duration:Math.min(2.1,dur/1000),intensity:options.intensity});
+        this.touchPlayer.play("double_tap",{duration:root.WAIFU_TOUCH.jumpDuration(this.modelKey,dur/1000),intensity:options.intensity});
         this.setPose("idle",false);this.start();return true;
       }
       if(actionId==="staff_slam"&&this.modelKey==="demon_queen"){
@@ -663,7 +796,7 @@
       };
       if (actionId === 'jump') this.setPose('idle', false);
       else if (actionId === 'wave' && this.modelKey !== 'demon_queen') this.setPose('wave', false);
-      else if (['fold_arms', 'turn_away', 'look_back', 'point', 'present'].includes(actionId)) this.setPose('think', false);
+      else if (['fold_arms', 'point', 'present'].includes(actionId)) this.setPose('think', false);
       else if (['victory', 'celebrate', 'heart_pose'].includes(actionId)) this.setPose('celebrate', false);
       else this.setPose('idle', false);
       this.start();
@@ -901,12 +1034,20 @@
           this.rafId = null;
           return;
         }
-        const demonBlink = this.modelKey === "demon_queen" && now < this.blinkUntil;
+        const animatedBlink = (this.modelKey === "demon_queen" || this.conversationMode) && now < this.blinkUntil;
         const fineMotion = this.conversationMode && (this.voiceAction || this.speechMouthOpen > .02 ||
           now < this.voiceListenUntil || this.voiceListenWeight > .01 || this.expressionTransition || this.visibleExpressionWeight>.02);
+        const settling = Math.abs(this.targetLookX - this.lookX) > .01 ||
+          Math.abs(this.targetLookY - this.lookY) > .01 ||
+          Math.abs(this.targetEyeX - this.eyeX) > .02 ||
+          Math.abs(this.targetEyeY - this.eyeY) > .02 ||
+          Math.abs(this.smoothBodyRot) > .004;
         const movingChest = Math.abs(this.chestOffset) >= CHEST_DRAW_THRESHOLD;
-        const frameRate = this.behavior?.id === "dance" || this.walkAmount > .01 || demonBlink || fineMotion || movingChest || this.reactionPlayer?.active || this.touchPlayer?.active ? 60 : 30;
-        if (now - this.lastFrameTime >= 1000 / frameRate - .5) this.renderFrame(now);
+        const frameRate = this.behavior?.id === "dance" || this.walkAmount > .01 || animatedBlink || fineMotion || settling || movingChest || this.reactionPlayer?.active || this.touchPlayer?.active ? 60 : 30;
+        // Android WebView may round consecutive vsync timestamps to 16 and
+        // 17 ms. Rejecting the 16 ms ticks visibly halves the voice cadence.
+        const tolerance=frameRate===60 ? 1.5 : .5;
+        if (now - this.lastFrameTime >= 1000 / frameRate - tolerance) this.renderFrame(now);
         this.rafId = requestAnimationFrame(tick);
       };
       this.rafId = requestAnimationFrame(tick);
@@ -934,6 +1075,7 @@
       this.eyeRigs.clear();
       this.eyeScratchCanvas = null;
       this.eyeScratchCtx = null;
+      this.expressionLids=null;
       this.speechPlates?.clear();
       this.demonWingSource = null;
       this.demonWingFrames?.clear();
@@ -944,9 +1086,13 @@
       if (!this.microMotion || this.dragging || this.walkAmount > 0.12 || this.currentPose !== "idle") {
         return false;
       }
-      if(this.visibleExpression==="wink"&&this.visibleExpressionWeight>.02){this.blinkUntil=0;return false;}
+      if(this.expressionClosesEyes() && this.visibleExpressionWeight>.02){
+        this.blinkUntil=0;
+        this.nextBlinkAt=Math.max(this.nextBlinkAt,now+400);
+        return false;
+      }
       if (now >= this.nextBlinkAt) {
-        this.blinkUntil = now + 135;
+        this.blinkUntil = now + 155;
         if (this.doubleBlinkQueued) {
           this.doubleBlinkQueued = false;
           this.nextBlinkAt = now + 2600 + Math.random() * 2800;
@@ -978,14 +1124,6 @@
           const key = index == null ? "idle" : `${id}_${index}`;
           return { key, offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
         }
-        if (this.behavior.id === "dance") {
-          const beat = [4, 0, 2, 1, 4, 0, 3, 1, 4];
-          const elapsed = Math.max(0, now - start);
-          // Keep the same five original dance drawings, but never insert a
-          // one-frame idle/staff flash between dance beats or at the end.
-          const key=elapsed>=7400?'dance_4':`dance_${beat[Math.floor(elapsed/420)%beat.length]}`;
-          return { key, offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
-        }
       }
       const touch = !this.behavior && !this.dragging && this.touchPlayer?.resolve(now, {reduced: this.reducedMotion?.matches});
       if (touch) return touch;
@@ -1010,7 +1148,7 @@
         if (this.modelKey === "gothic_red" || this.modelKey === "crimson") {
           return { key: "wave", offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
         }
-        const waveBeat = Math.floor((now - this.poseEnteredAt) / 260) % 2;
+        const waveBeat = Math.floor((now - this.poseEnteredAt) / 300) % 2;
         if (waveBeat === 1 && this.sprites.has("wave_alt")) {
           return { key: "wave_alt", offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
         }
@@ -1019,9 +1157,9 @@
 
       // 4) Pixel-locked natural blink while idle
       if (this.currentPose === "idle" && this.updateBlinkState(now) && this.sprites.has("idle_blink")) {
-        if (this.modelKey === "demon_queen") {
-          const phase = clamp(1 - (this.blinkUntil - now) / 135, 0, 1);
-          const blink = Math.sin(phase * Math.PI);
+        if (this.modelKey === "demon_queen" || (this.conversationMode && this.reactionPlayer)) {
+          const phase = clamp(1 - (this.blinkUntil - now) / 155, 0, 1);
+          const blink = Math.min(1, Math.sin(phase * Math.PI)*(this.conversationMode?1.28:1));
           return { key: "idle", blink, offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
         }
         return { key: "idle_blink", offsetX: 0, offsetY: 0, flipX: false, isSipping: false };
@@ -1039,15 +1177,22 @@
       return { height: drawHeight, scale: drawHeight / 600, x: width / 2, y: height * .97 };
     }
 
-    beginPoseChange(group, now) {
+    beginPoseChange(group, now, registeredIdle = false) {
+      const wasAtIdle=this.registeredIdle;
+      this.registeredIdle=registeredIdle;
       if (!this.stableMotion || this.poseGroup === group) return;
       const previous = this.poseGroup;
       this.poseGroup = group;
       this.poseFade = null;
       if (!previous || this.dragging || this.paused || this.reducedMotion?.matches) return;
-      // The Seraphina video already includes its own matched idle endpoints.
-      if (this.modelKey === "seraphina" && (group === "video" ||
-          (previous === "video" && this.videoReachedIdle))) return;
+      // Reaction and touch strips start and end on the idle drawing. A second
+      // snapshot fade ghosts the incoming hands and freezes the outgoing lips.
+      if((previous==="idle" || wasAtIdle) &&
+          (group==="idle" || registeredIdle))return;
+      // Skip crossfade only when the clip starts and ends on exact idle.
+      if ((this.modelKey === "seraphina" ||
+          (this.modelKey === "gothic_red" && this.dancePlayer?.meta?.exactIdleEndpoints === true)) &&
+          (group === "video" || (previous === "video" && this.videoReachedIdle))) return;
       const {width, height} = this.canvas;
       const snapshot = this.poseSnapshot ??= createOffscreenCanvas(width, height);
       if (!snapshot) return;
@@ -1090,10 +1235,17 @@
 
       const dt = clamp((now - this.lastFrameTime) * 0.001, 0.001, 0.05);
       this.lastFrameTime = now;
-      const mouthSpeed = this.mouthOpenWeight > (this.speechMouthOpen || 0) ? 18 : 12;
+      if(this.faceReleaseAt!=null && now>=this.faceReleaseAt){
+        this.faceReleaseAt=null;
+        this.playbackFace=null;
+        this.reactionPlayer?.finishPhrase?.(now);
+        if(!this.gestureFace)this.transitionFace(null,0);
+      }
+      const mouthSpeed = this.mouthOpenWeight > (this.speechMouthOpen || 0) ? 36 : 25;
       this.speechMouthOpen = (this.speechMouthOpen || 0) +
         (this.mouthOpenWeight - (this.speechMouthOpen || 0)) * (1 - Math.exp(-mouthSpeed * dt));
       this.updateExpression(now);
+      this.updateDelivery(now,dt);
 
       // Frame-rate-independent exponential smoothing for liquid 60fps+ feel
       const lerpFactor = 1 - Math.exp(-11 * dt);
@@ -1102,17 +1254,40 @@
       const eyeLerp = 1 - Math.exp(-18 * dt);
       const expressionWeight=this.visibleExpressionWeight||0;
       const eyeRoll=this.visibleExpression==="eye_roll"?expressionWeight:0;
+      const activeVoiceAction = now < this.voiceAction?.until ? this.voiceAction : null;
       // A real upward/sideways gaze using the existing iris rig, not extra
       // painted strokes across the eyes. It blends back to pointer tracking.
       const rollAge=Math.max(0,now-(this.expressionStartedAt??now));
-      const gazeX=this.targetEyeX*(1-eyeRoll)+Math.sin(Math.min(1,rollAge/650)*Math.PI)*.8*eyeRoll;
-      const gazeY=this.targetEyeY*(1-eyeRoll)-.8*eyeRoll;
+      const aside=!this.gestureFace && !this.dragging && Math.abs(this.targetEyeX)<.05 ? this.delivery?.focus || 0 : 0;
+      let gazeX=(this.targetEyeX+aside)*(1-eyeRoll)+Math.sin(Math.min(1,rollAge/650)*Math.PI)*.8*eyeRoll;
+      let gazeY=this.targetEyeY*(1-eyeRoll)-.8*eyeRoll;
+      if(this.modelKey==="demon_queen" && this.visibleExpression==="shy"){
+        gazeX+=(.96-gazeX)*expressionWeight;
+        gazeY+=(.58-gazeY)*expressionWeight;
+      }
+      // The eyes lead the turn, then return to the listener before her
+      // shoulders settle. An eye roll or wink still owns its own timing.
+      if(activeVoiceAction && this.reactionPlayer && !this.dragging && !eyeRoll){
+        const {name,start,duration,intensity}=activeVoiceAction;
+        const progress=clamp((now-start)/duration,0,1);
+        const lead=Math.sin(Math.PI*clamp(progress*1.15,0,1))*intensity;
+        const side=this.modelKey==="gothic_red"?-1:1;
+        if(name==="turn_away" || name==="ignore"){
+          gazeX+=side*.88*lead;
+          gazeY+=.3*lead;
+        }else if(name==="look_back"){
+          gazeX-=side*.82*lead;
+          gazeY-=.28*lead;
+        }else if(name==="nod" || name==="bow"){
+          gazeY+=.54*lead;
+        }
+      }
       this.eyeX += (gazeX - this.eyeX) * eyeLerp;
       this.eyeY += (gazeY - this.eyeY) * eyeLerp;
       this.hoverBoost += (this.hoverTarget - this.hoverBoost) * lerpFactor;
-      const activeVoiceAction = now < this.voiceAction?.until ? this.voiceAction : null;
       const listening = this.conversationMode && now < this.voiceListenUntil &&
-        this.speechMouthOpen < .06 && !activeVoiceAction;
+        this.speechMouthOpen < .06 && !this.playbackFace && !activeVoiceAction &&
+        !this.reactionPlayer?.active;
       this.voiceListenWeight = (this.voiceListenWeight || 0) * (1 - lerpFactor) + Number(listening) * lerpFactor;
 
       const walkLerp = 1 - Math.exp(-15 * dt);
@@ -1133,7 +1308,8 @@
 
       const dancing = this.behavior?.id==='dance' && now<this.behavior.until && this.motionLoopEnabled && !this.dragging;
       if(dancing){this.walkTarget=0;this.walkAmount=0;}
-      const walking = !dancing && this.walkAmount > .12 && this.canWalk();
+      const walking = !dancing && this.walkAmount > .12 && this.canWalk() &&
+        (this.dragging || this.walkTarget || !(this.reactionPlayer?.active || this.touchPlayer?.active));
       if(dancing && this.dancePlayer?.meta){
         this.resetChestMotion();
         this.canvas.style.transform='';this.lastCanvasTransform='';
@@ -1178,11 +1354,11 @@
         const group = frame.reaction ? frame.key.replace(/_[^_]+$/, "") :
           frame.key.startsWith("walk_") ? "walk" :
           frame.key === "idle_blink" ? "idle" : frame.key;
-        this.beginPoseChange(group, now);
+        this.beginPoseChange(group, now, frame.motionIndex===0 ||
+          (frame.frame?.id==="staff_slam" && frame.motionIndex===16));
       }
-      const opaqueQueenDance=this.stableMotion&&dancing&&this.modelKey==='demon_queen'&&frame.key.startsWith('dance_');
       const opaqueReaction=this.stableMotion&&frame.reaction;
-      if(!opaqueQueenDance&&!opaqueReaction)ctx.clearRect(0, 0, w, h);
+      if(!opaqueReaction)ctx.clearRect(0, 0, w, h);
 
       // Rigid articulated character transform anchored at her feet (zero rubber mesh distortion!)
       const padX = w * 0.055;
@@ -1221,9 +1397,10 @@
           
           
         } else if (this.conversationMode) {
-          // Listening and speaking share a stable silhouette. Use a tiny weight shift
-          // with the feet anchored instead of the idle, wave, or celebrate bounce.
-          targetBodyRot = Math.sin(t * 1.25) * .003;
+          // Listening and speaking share a stable silhouette with feet locked,
+          // while subtle personality-tuned breathing sway prevents stiffness.
+          const sway = this.modelKey === "gothic_red" ? .0075 : this.modelKey === "demon_queen" ? .0035 : .006;
+          targetBodyRot = Math.sin(t * 1.35) * sway + Math.sin(t * .65) * sway * .35;
           if(this.visibleExpression==="proud")targetBodyRot+=.018*expressionWeight;
           else if(this.visibleExpression==="smile"||this.visibleExpression==="smirk")targetBodyRot-=.012*expressionWeight;
           else if(this.visibleExpression==="eye_roll")targetBodyRot+=.012*expressionWeight;
@@ -1322,13 +1499,6 @@
           const impact = clamp((now - this.behavior.start - 460) / 190, 0, 1);
           rotRad += Math.sin(impact * Math.PI) * .025;
         }
-        const attention = this.voiceListenWeight;
-        if (attention > .01) {
-          const lean = this.modelKey === "gothic_red" ? -.075 : this.modelKey === "demon_queen" ? .043 : -.057;
-          rotRad += lean * attention;
-          translateX -= lean * .28 * drawW * attention;
-          translateY += drawH * .01 * attention;
-        }
         if (activeVoiceAction) {
           const t = (now - activeVoiceAction.start) / 1000;
           const dur = Math.max(.1, activeVoiceAction.duration / 1000);
@@ -1354,22 +1524,25 @@
             translateX+=sway*drawW*.013;
             rotRad+=sway*.033;
           }else if(act==='turn_away'){
-            scaleX*=1-.14*gestureWeight;
-            translateX+=(this.modelKey==='gothic_red'?-9:9)*gestureWeight;
-            rotRad+=.04*gestureWeight;
+            const direction=this.modelKey==='gothic_red'?-1:1;
+            translateX+=direction*drawW*.018*gestureWeight;
+            rotRad+=direction*.04*gestureWeight;
           }else if(act==='ignore'){
-            scaleX*=1-.12*gestureWeight;
-            rotRad+=.085*gestureWeight;
-            translateX+=drawW*.035*gestureWeight;
+            const direction=this.modelKey==='gothic_red'?-1:1;
+            rotRad+=direction*.054*gestureWeight;
+            translateX+=direction*drawW*.026*gestureWeight;
           }else if(act==='look_back'){
-            scaleX*=1-.08*gestureWeight;
-            rotRad-=.055*gestureWeight;
+            rotRad-=(this.modelKey==='gothic_red'?-1:1)*.045*gestureWeight;
           }else if(act==='fold_arms'){
             rotRad+=.028*gestureWeight;
           }else if(act==='point'||act==='present'){
             rotRad-=(act==='point'?.065:.04)*gestureWeight;
             translateX+=drawW*.02*gestureWeight;
-          }else if(act==='victory'||act==='heart_pose'){
+          }else if(act==='heart_pose'){
+            // A small, held tilt gives the affectionate cue its own beat.
+            rotRad-=.032*gestureWeight;
+            translateY-=drawH*.005*gestureWeight;
+          }else if(act==='victory'){
             rotRad+=Math.sin(t*4)*.035*gestureWeight*accent;
             translateY-=drawH*.018*gestureWeight;
           }else if(act==='bow'){
@@ -1405,9 +1578,20 @@
         translateY = 0;
       }
       if (frame.reaction) {
-        if(this.stableMotion){rotRad=frame.roll;translateX=0;translateY=0;}
+        if(this.stableMotion){rotRad=frame.roll+this.smoothBodyRot*.35;translateX=0;translateY=0;}
         else rotRad += frame.roll;
         translateY -= Math.min(drawH * frame.lift, Math.max(0, pivotY-drawH+drawH*.025));
+      }
+
+      if (this.conversationMode && !this.behavior && !this.dragging && this.walkAmount < .1 &&
+          !this.reducedMotion?.matches) {
+        // Carry the same weight shift through both sides of an atlas change.
+        // Attenuate delivery roll during active reaction strips so sway never double-stacks.
+        if (frame.reaction && this.stableMotion) rotRad+=this.smoothBodyRot*.65;
+        const lean=this.modelKey==="gothic_red"?-.037:this.modelKey==="demon_queen"?.022:-.029;
+        rotRad+=lean*this.voiceListenWeight;
+        if(!this.touchPlayer?.active && activeVoiceAction?.provenance!=="explicit" && !this.reactionPlayer?.active?.motion?.forward)
+          rotRad+=(this.delivery?.roll || 0)*(frame.reaction?.35:1);
       }
 
       // Keep the walking silhouette and feet on the original opaque drawing.
@@ -1424,8 +1608,11 @@
       this.touchGeometry={x:pivotX+translateX+regX,y:pivotY+translateY+regY,w:drawW,h:drawH,roll:rotRad,
         sx:frame.flipX?-scaleX:scaleX,sy:scaleY,sw:frame.w||activeImg.width,sh:frame.h||activeImg.height,meta:frame.frame};
       if (frame.reaction) {
+        // A strip owns the entire silhouette. Do not resume a spring frozen
+        // several seconds earlier when it hands back to the standing art.
+        if(this.chestOffset || this.chestVelocity || this.chestTap || this.chestCue)this.resetChestMotion();
         frame.atomic=opaqueReaction;
-        (frame.player || this.reactionPlayer).draw(ctx, frame, drawW, drawH, this.speechMouthOpen);
+        (frame.player || this.reactionPlayer).draw(ctx, frame, drawW, drawH, this.speechMouthOpen, !!this.playbackFace);
         ctx.restore();
         return;
       }
@@ -1437,9 +1624,7 @@
           frame.key === "idle" && wingFlare && now < wingFlare.until) {
         this.drawDemonWingFlare(ctx, activeImg, drawW, drawH, now, wingFlare);
       } else {
-        if(opaqueQueenDance)ctx.globalCompositeOperation='copy';
         ctx.drawImage(activeImg, -drawW * .5, -drawH, drawW, drawH);
-        if(opaqueQueenDance)ctx.globalCompositeOperation='source-over';
       }
       const chestRig = CHEST_RIGS[this.modelKey === "crimson" ? "gothic_red" : this.modelKey];
       const chestOffset = this.updateChestMotion(chestRig, dt, now, walking, activeVoiceAction, staffImpact);
@@ -1449,11 +1634,23 @@
       if (chestPatch && Math.abs(chestOffset) >= CHEST_DRAW_THRESHOLD) {
         this.drawChestFollowThrough(ctx, activeImg, drawW, drawH, chestPatch, chestOffset);
       }
-      if (frame.blink > 0) this.drawDemonBlink(ctx, drawW, drawH, frame.blink);
 
       // Expressive 60fps eyeball gaze tracking inside exact pixel-clipped eye sockets
-      if (frame.key === "idle" && !frame.blink && (this.microMotion || this.conversationMode) && (Math.abs(this.eyeX) > 0.02 || Math.abs(this.eyeY) > 0.02)) {
-        const rig = this.getEyeRig(frame.key, activeImg);
+      if (frame.key === "idle" && !frame.blink && !this.expressionClosesEyes() &&
+          (this.microMotion || this.conversationMode) && (Math.abs(this.eyeX) > 0.02 || Math.abs(this.eyeY) > 0.02)) {
+        const paths=typeof Path2D==="function" && RED_GAZE_PATHS[this.modelKey];
+        if(paths){
+          this.gazeMask??=new Path2D(paths.join(" "));
+          const dx=clamp(this.eyeX,-1,1)*(frame.flipX ? -4 : 4);
+          const dy=clamp(this.eyeY,-1,1)*1.35;
+          ctx.save();
+          ctx.translate(-drawW/2,-drawH);
+          ctx.scale(drawW/460,drawH/600);
+          ctx.clip(this.gazeMask);
+          ctx.drawImage(activeImg,145,165,145,85,145+dx,165+dy,145,85);
+          ctx.restore();
+        }
+        const rig = paths ? null : this.getEyeRig(frame.key, activeImg);
         if (rig) {
           if (!this.eyeScratchCanvas) {
             this.eyeScratchCanvas = createOffscreenCanvas(74, 62);
@@ -1483,10 +1680,17 @@
         }
       }
 
-      if (frame.key === "idle" && !frame.blink) this.drawVoiceExpression(ctx, drawW, drawH);
+      if (frame.key === "idle") {
+        if(frame.blink && this.conversationMode && this.reactionPlayer && this.modelKey!=="demon_queen")
+          this.drawLids(ctx,drawW,drawH,frame.blink);
+        else if(frame.blink)this.drawDemonBlink(ctx,drawW,drawH,frame.blink);
+        else this.drawVoiceExpression(ctx,drawW,drawH);
+      }
 
       // 2D Cheek Blush Overlay in face coordinate space
-      const faceBlush = ["blush", "shy", "embarrassed"].includes(this.visibleExpression)
+      const faceBlush = this.playbackFace && ["smile","laugh","smirk"].includes(this.visibleExpression)
+        ? this.visibleExpressionWeight * (this.visibleExpression === "smirk" ? .16 : .36)
+        : ["blush", "shy", "embarrassed"].includes(this.visibleExpression)
         ? this.visibleExpressionWeight * (this.visibleExpression === "shy" ? .65 : 1)
         : this.blushWeight;
       const cheek = VOICE_CHEEKS[this.modelKey === "crimson" ? "gothic_red" : this.modelKey];
@@ -1500,13 +1704,15 @@
         for (const x of cheek.x) {
           const cx = -drawW * .5 + x / 460 * drawW;
           ctx.save();
-          const grad = ctx.createRadialGradient(cx, cheekY, 0, cx, cheekY, rW);
+          ctx.translate(cx,cheekY);
+          ctx.scale(rW,rH);
+          const grad = ctx.createRadialGradient(0,0,0,0,0,1);
           grad.addColorStop(0, color + alpha + ")");
           grad.addColorStop(0.5, color + (alpha * 0.5) + ")");
           grad.addColorStop(1, color + "0)");
           ctx.fillStyle = grad;
           ctx.beginPath();
-          ctx.ellipse(cx, cheekY, rW, rH, 0, 0, Math.PI * 2);
+          ctx.ellipse(0,0,1,1,0,0,Math.PI*2);
           ctx.fill();
           ctx.restore();
         }
@@ -1519,34 +1725,124 @@
       ctx.restore();
     }
 
+    drawLids(ctx,width,height,closure) {
+      const closed=this.sprites.get("idle_blink"),open=this.sprites.get("idle");
+      if(!closed || !open)return;
+      const red=this.modelKey==="gothic_red";
+      const eyes=red ? [[139,168,63,44],[230,156,69,50]] : [[147,150,58,41],[230,143,66,42]];
+      ctx.save();
+      ctx.translate(-width/2,-height);
+      ctx.scale(width/460,height/600);
+      // The lash descends while the visible portion of the iris stays still.
+      for(const [x,y,w,h] of eyes){
+        ctx.drawImage(closed,x,y,w,h,x,y,w,h);
+        if(closure<.75){
+          const inset=Math.round(h*closure*.76);
+          const lash=Math.round(h*.36);
+          ctx.drawImage(open,x,y+inset,w,h-inset,x,y+inset,w,h-inset);
+          ctx.drawImage(open,x,y,w,lash,x,y+inset,w,lash*(1-closure*.42));
+        }
+      }
+      ctx.restore();
+    }
+
+    expressionClosesEyes() {
+      return this.visibleExpression==="wink" ||
+        (this.modelKey==="gothic_red" && this.visibleExpression==="laugh") ||
+        (this.modelKey==="demon_queen" && this.visibleExpression==="embarrassed");
+    }
+
+    drawExpressionLids(ctx,width,height,weight) {
+      const queen=this.modelKey==="demon_queen";
+      const closed=this.sprites.get(queen?"idle_blink":"celebrate");
+      const lids=EXPRESSION_LIDS[this.modelKey];
+      if(!lids || !closed || !this.sprites.has("idle"))return;
+      const closure=clamp((weight-.06)/.58,0,1);
+      if(!closure)return;
+      ctx.save();
+      ctx.translate(-width/2,-height);
+      ctx.scale(width/460,height/600);
+      const plates=this.expressionLids??=[];
+      for(const [i,[x,y,w,h,sx,sy]] of lids.entries()){
+        let plate=plates[i];
+        if(!plate){
+          plate=createOffscreenCanvas(w,h);
+          const layer=plate.getContext("2d");
+          // Trim the corners where the source cel meets the nose and hair.
+          layer.beginPath();
+          layer.moveTo(0,h*.65);
+          layer.lineTo(0,0);
+          layer.lineTo(w,0);
+          layer.lineTo(w,h*.62);
+          layer.lineTo(w*.72,h);
+          layer.lineTo(w*.21,h);
+          layer.closePath();
+          layer.clip();
+          layer.drawImage(closed,sx,sy,w,h,0,0,w,h);
+          layer.globalCompositeOperation="destination-in";
+          for(const [dx,dy] of [[w,0],[0,h]]){
+            const mask=layer.createLinearGradient(0,0,dx,dy);
+            mask.addColorStop(0,"transparent");
+            mask.addColorStop(.10,"black");
+            mask.addColorStop(.9,"black");
+            mask.addColorStop(1,"transparent");
+            layer.fillStyle=mask;
+            layer.fillRect(0,0,w,h);
+          }
+          plates[i]=plate;
+        }
+        ctx.save();
+        ctx.translate(x,y);
+        if(queen && i===1){
+          ctx.translate(w,0);
+          ctx.scale(-1,1);
+        }
+        ctx.drawImage(plate,0,0);
+        if(closure<1){
+          // Reveal the original iris between converging lashes. An alpha
+          // blend here leaves an extra lash across the open pupil.
+          const inset=w*(.11+.09*closure);
+          const gap=h*(1-closure)*.61;
+          const cy=h*(queen ? .57 : .53);
+          const curve=queen ? 5 : -8;
+          ctx.beginPath();
+          ctx.moveTo(inset,cy);
+          ctx.quadraticCurveTo(w*.5,cy+curve-gap,w-inset,cy);
+          ctx.strokeStyle=queen?"#2e101b":"#341622";
+          ctx.lineWidth=4;
+          ctx.stroke();
+          ctx.quadraticCurveTo(w*.5,cy+curve+gap,inset,cy);
+          ctx.clip();
+          if(queen && i===1){
+            ctx.translate(w,0);
+            ctx.scale(-1,1);
+          }
+          ctx.drawImage(this.sprites.get("idle"),x,y,w,h,0,0,w,h);
+        }
+        ctx.restore();
+        if(this.visibleExpression==="wink")break;
+      }
+      ctx.restore();
+    }
+
     drawVoiceExpression(ctx, width, height) {
       const weight = this.visibleExpressionWeight || 0;
       const cue = this.visibleExpression;
-      if (weight < .02 || cue === "neutral" || cue === "blush") return;
+      if (weight < .02 || cue === "neutral" || (cue === "blush" && !this.playbackFace)) return;
 
-      const eyes = RED_EYE_ROIS[this.modelKey] || EYE_ROIS;
       const queen = this.modelKey === "demon_queen";
-      if(cue==="wink"){
-        if(queen)this.drawDemonBlink(ctx,width,height,weight,[1]);
-        else {
-          const eye=eyes[0],closed=this.sprites.get("idle_blink");
-          if(closed){
-            ctx.save();ctx.translate(-width/2,-height);ctx.scale(width/460,height/600);
-            // Reveal only the registered closed eyelid from top to bottom.
-            // Crossfading an open iris and a closed eye creates a double eye.
-            const h=Math.max(1,Math.round(eye.h*weight));
-            ctx.drawImage(closed,eye.x0,eye.y0,eye.w,h,eye.x0,eye.y0,eye.w,h);
-            ctx.restore();
-          }
-        }
+      if(this.expressionClosesEyes()){
+        this.drawExpressionLids(ctx,width,height,weight);
         return;
       }
+      if(queen && (cue==="shy" || cue==="blush"))return;
       if(cue==="eye_roll")return;
       if (this.reactionPlayer) {
+        if (this.conversationMode && this.reactionPlayer.drawEyes?.(ctx,width,height,cue,weight,this.sprites.get("celebrate"))) return;
         // Full emotional expressions come from the matching authored sprite
         // bank. Do not duplicate eyebrows or draw a second eye on that art.
         // Smile/smirk are small facial changes, not a full-body laugh.
-        if(!queen&&["smile","smirk","proud"].includes(cue)&&this.speechMouthOpen<.06){
+        if(!queen&&!this.playbackFace&&["smile","smirk","proud"].includes(cue)&&this.speechMouthOpen<.06){
           const art=SPEECH_ART[this.modelKey],idle=this.sprites.get("idle");
           if(art&&idle){
             const level=Math.round(weight*5);
@@ -1559,6 +1855,7 @@
         }
         return;
       }
+      const eyes = RED_EYE_ROIS[this.modelKey] || EYE_ROIS;
       const eyeReaction = ["mad", "pout", "surprised", "smirk", "proud"].includes(cue);
       ctx.save();
       ctx.translate(-width / 2, -height);
@@ -1594,18 +1891,39 @@
     drawSpeechMouth(ctx, width, height, pose, sprite) {
       const art = SPEECH_ART[this.modelKey === "crimson" ? "gothic_red" : this.modelKey];
       if (!art) return;
+      if (this.playbackFace && this.reactionPlayer && !pose.startsWith("idle")) {
+        const walking=pose.startsWith("walk_");
+        const point=walking ? (pose.includes("pass") && art.pass || art.walk) : art[pose];
+        if (point) {
+          const [x,y]=point, queen=this.modelKey==="demon_queen";
+          const open=!queen && (pose==="celebrate" || (pose==="think" && this.modelKey==="gothic_red"));
+          const mw=walking ? (queen?20:32) : pose==="celebrate" ? 46 : 30;
+          const mh=walking?16:pose==="celebrate"?32:20;
+          this.reactionPlayer.drawLips(ctx, { image:sprite, w:460, h:600, key:pose,
+            frame:{x:0,y:0,id:pose,phase:"prep",mouth:[x-mw/2,y-mh/2,mw,mh],open} },
+            width,height,this.speechMouthOpen);
+          return;
+        }
+      }
       const resting = pose === "idle" || pose === "idle_blink";
       const target = resting ? art.idle : (pose === "wave" || pose === "wave_alt") ? art.open :
         pose === "celebrate" ? art.victory : null;
       if (!target) return;
+      const mood = this.conversationMode && this.visibleExpressionWeight > .38 ? this.visibleExpression : null;
+      const serious = ["concern","confused","pout","mad","thinking"].includes(mood);
+      const queenSmirk = this.modelKey === "demon_queen" && !serious && mood !== "surprised" &&
+        (mood === "proud" || mood === "smirk" || mood === "smile" || mood === "laugh" || this.playbackFace);
+      const shape = mood === "surprised" ? "round" :
+        serious ? "serious" :
+        queenSmirk ? "smirk" : "usual";
       const openness = Math.round(clamp(this.speechMouthOpen, 0, 1) * 12);
-      if (resting && !openness) return;
+      if (resting && !openness && (shape === "usual" || (this.modelKey === "demon_queen" && shape === "smirk"))) return;
 
       const cache = this.speechPlates ??= new Map();
-      const key = `${pose}:${openness}`;
+      const key = `${pose}:${shape}:${openness}`;
       let plate = cache.get(key);
       if (!plate) {
-        plate = this.createSpeechPlate(art, sprite, target, openness / 12);
+        plate = this.createSpeechPlate(art, sprite, target, openness / 12, shape);
         if (!plate) return;
         cache.set(key, plate);
       }
@@ -1615,7 +1933,7 @@
         art.width * width / 460, art.height * height / 600);
     }
 
-    createSpeechPlate(art, sprite, target, opening) {
+    createSpeechPlate(art, sprite, target, opening, shape = "usual") {
       const { width, height } = art;
       const plate = createOffscreenCanvas(width, height);
       const layer = plate?.getContext("2d");
@@ -1624,15 +1942,66 @@
       if (!layer || !closed || (art.open && !open)) return null;
       const middle = Math.floor(height / 2);
 
-      if (open) {
+      if (shape !== "usual") {
+        // A sympathetic, startled, or smirking reply must not inherit the
+        // wrong mouth curve. Sample clean flat skin below the painted lip
+        // (above the mouth intersects Crimson's highlight and Seraphina's nose
+        // tick) and paint a tapered lip at the same anchor.
+        const [cx,cy]=art.idle, center=width/2, round=shape==="round", smirk=shape==="smirk";
+        layer.drawImage(closed,cx-center,cy-middle,width,height,0,0,width,height);
+        layer.save();
+        layer.beginPath();
+        layer.ellipse(center+1,middle,width*.47,10.5,0,0,Math.PI*2);
+        layer.clip();
+        layer.drawImage(closed,cx-center,cy+7,width,4,0,middle-8,width,17);
+        layer.restore();
+        layer.lineCap="round";
+        if(smirk){
+          const half=10+opening*2.5;
+          const lift=3.8;
+          const top=middle+1.4;
+          const gap=opening*10.0;
+          const fill=layer.createLinearGradient(0,top-lift,0,top+gap+2);
+          fill.addColorStop(0,"#733b45");fill.addColorStop(.48,"#af5963");fill.addColorStop(1,"#f6a29a");
+          layer.strokeStyle="#3e1d1f";layer.lineWidth=1.7;
+          layer.beginPath();
+          layer.moveTo(center-half+1.5,top+.6);
+          layer.quadraticCurveTo(center+1.8,top+1.9,center+half+1.2,top-lift);
+          if(opening>0.04){
+            layer.fillStyle=fill;
+            layer.quadraticCurveTo(center+1.8,top+1.9+gap*1.55,center-half+1.5,top+.6);
+            layer.fill();
+            layer.beginPath();
+            layer.moveTo(center-half+1.5,top+.6);
+            layer.quadraticCurveTo(center+1.8,top+1.9,center+half+1.2,top-lift);
+          }
+          layer.stroke();
+        }else{
+          const half=round?4+opening*4:9+opening*3;
+          const gap=opening*(round?16:11);
+          const bend=round?gap*.47:2.5;
+          const top=middle-(round?gap*.34:1);
+          const fill=layer.createLinearGradient(0,top,0,top+gap+1);
+          fill.addColorStop(0,"#733b45");fill.addColorStop(.48,"#af5963");fill.addColorStop(1,"#f6a29a");
+          layer.fillStyle=fill;layer.strokeStyle="#693b46";layer.lineWidth=1.4;
+          layer.beginPath();layer.moveTo(center-half,top+bend);
+          layer.quadraticCurveTo(center,top-bend,center+half,top+bend);
+          layer.stroke();
+          layer.quadraticCurveTo(center,top-bend+gap*2,center-half,top+bend);
+          layer.fill();
+        }
+      } else if (open) {
         const [closedX, closedY] = art.idle;
         layer.drawImage(closed, closedX - width / 2, closedY - middle, width, height, 0, 0, width, height);
         if (opening > 0) {
           const [openX, openY] = art.open;
           const drawnHeight = height * (.33 + opening * .53);
           layer.globalAlpha = Math.min(1, opening * 4);
-          layer.drawImage(open, openX - width / 2, openY - middle, width, height,
-            0, middle - middle * drawnHeight / height, width, drawnHeight);
+          // Exclude the nose highlight above the lips on the wave artwork.
+          const inset = this.modelKey==="gothic_red" ? 7 : 4;
+          const ratio = drawnHeight / height;
+          layer.drawImage(open, openX - width / 2, openY - middle + inset, width, height - inset,
+            0, middle - (middle - inset) * ratio, width, (height - inset) * ratio);
           layer.globalAlpha = 1;
         }
       } else {
@@ -1646,7 +2015,7 @@
         if (opening > .15) {
           // Keep her painted frown as the upper lip. A warm, shaded opening and
           // a moving lower edge read as the lip separating at speaking sizes.
-          const center = width / 2, cornerY = middle + 2;
+          const center = width / 2, cornerY = middle + 1;
           const aperture = (opening - .15) * 7;
           const inner = layer.createLinearGradient(0, middle - 2, 0, cornerY + aperture);
           inner.addColorStop(0, "#783e49");
@@ -1654,20 +2023,22 @@
           inner.addColorStop(1, "#d58c91");
           layer.fillStyle = inner;
           layer.beginPath();
-          layer.moveTo(center - 8, cornerY);
-          layer.quadraticCurveTo(center, middle - 5, center + 8, cornerY);
-          layer.quadraticCurveTo(center, middle - 5 + aperture * 2, center - 8, cornerY);
+          layer.moveTo(center - 8, cornerY + 1);
+          layer.quadraticCurveTo(center + 1, middle + 2, center + 8.5, cornerY - 2);
+          layer.quadraticCurveTo(center + 1, middle + 2 + aperture * 2, center - 8, cornerY + 1);
           layer.fill();
         }
       }
 
       // Taper the skin patch to the original face at every edge.
       layer.globalCompositeOperation = "destination-in";
-      for (const [axisX, axisY, extent] of [[width, 0, width], [0, height, height]]) {
+      const fx = shape === "usual" ? 4 / width : Math.min(.14, 5 / width);
+      const fy = shape === "usual" ? 4 / height : Math.min(.18, 5 / height);
+      for (const [axisX, axisY, f] of [[width, 0, fx], [0, height, fy]]) {
         const mask = layer.createLinearGradient(0, 0, axisX, axisY);
         mask.addColorStop(0, "transparent");
-        mask.addColorStop(4 / extent, "black");
-        mask.addColorStop(1 - 4 / extent, "black");
+        mask.addColorStop(f, "black");
+        mask.addColorStop(1 - f, "black");
         mask.addColorStop(1, "transparent");
         layer.fillStyle = mask;
         layer.fillRect(0, 0, width, height);
@@ -1678,17 +2049,20 @@
     drawDemonWingFlare(ctx, sprite, width, height, now, motion) {
       const progress = clamp((now - motion.start) / (motion.until - motion.start), 0, 1);
       if(this.stableMotion){
-        // Only the two outer wing pieces turn around fixed hinges. The hair,
-        // face, armor, hands and staff remain on the exact original drawing.
-        const angle=.045*Math.sin(Math.PI*progress)**2;
+        // Gapless hinge-pinned horizontal spread + upward sweep shear.
+        // At x = hinge every pixel stays pinned (0 px tear or white slit).
+        const wave=Math.sin(Math.PI*progress)**2;
+        const spread=.16*wave,tilt=.16*wave;
         ctx.save();ctx.translate(-width*.5,-height);ctx.scale(width/460,height/600);
-        for(const side of [-1,1]){
-          const hinge=side<0?76:384;
-          ctx.save();ctx.translate(hinge,263);ctx.rotate(-side*angle);ctx.translate(-hinge,-263);
-          ctx.beginPath();ctx.rect(side<0?0:376,234,84,225);ctx.clip();
+        for(const [side,x0,x1,hinge] of [[-1,0,76,76],[1,376,460,376]]){
+          ctx.save();
+          ctx.translate(hinge,0);
+          ctx.transform(1+spread,-side*tilt,0,1,0,0);
+          ctx.translate(-hinge,0);
+          ctx.beginPath();ctx.rect(x0,234,x1-x0,225);ctx.clip();
           ctx.drawImage(sprite,0,0,460,600);ctx.restore();
         }
-        ctx.beginPath();ctx.rect(0,0,460,600);ctx.rect(0,234,76,225);ctx.rect(384,234,76,225);ctx.clip('evenodd');
+        ctx.beginPath();ctx.rect(0,0,460,600);ctx.rect(0,234,76,225);ctx.rect(376,234,84,225);ctx.clip('evenodd');
         ctx.drawImage(sprite,0,0,460,600);ctx.restore();return;
       }
       const openness = Math.round(12 * Math.sin(Math.PI * progress) ** 2);
@@ -1779,28 +2153,29 @@
         ctx.scale(side, 1);
         ctx.translate(-220, 0);
         ctx.beginPath();
-        ctx.moveTo(146, 209);
-        ctx.bezierCurveTo(166, 216, 199, 217, 213, 229);
-        ctx.bezierCurveTo(211, 249, 183, 256, 164, 245);
-        ctx.quadraticCurveTo(150, 235, 146, 209);
+        ctx.moveTo(153, 224);
+        ctx.bezierCurveTo(170, 220, 196, 221, 209, 231);
+        ctx.bezierCurveTo(206, 245, 184, 251, 168, 243);
+        ctx.quadraticCurveTo(157, 236, 153, 224);
         ctx.clip();
-        const lidY = 211 + closure * 33;
-        const skin = ctx.createLinearGradient(0, 210, 0, 250);
-        skin.addColorStop(0, "#eeb5a6");
-        skin.addColorStop(1, "#ffdac4");
+        const lidY = 220 + closure * 24;
+        const skin = ctx.createLinearGradient(0, 218, 0, 248);
+        skin.addColorStop(0, "#f5cab9");
+        skin.addColorStop(1, "#ffe0d2");
         ctx.fillStyle = skin;
         ctx.beginPath();
-        ctx.moveTo(141, 205);
-        ctx.lineTo(216, 205);
-        ctx.lineTo(216, lidY - 3);
-        ctx.quadraticCurveTo(182, lidY + 21 * closure, 141, lidY - 8);
+        ctx.moveTo(150, 216);
+        ctx.lineTo(212, 216);
+        ctx.lineTo(212, lidY);
+        ctx.quadraticCurveTo(182, lidY + 14 * closure, 150, lidY - 3);
         ctx.closePath();
         ctx.fill();
         ctx.strokeStyle = "#422122";
-        ctx.lineWidth = 2.5;
+        ctx.lineWidth = 2.6;
+        ctx.lineCap = "round";
         ctx.beginPath();
-        ctx.moveTo(151, lidY - 5);
-        ctx.quadraticCurveTo(179, lidY + 10 * closure, 210, lidY - 3);
+        ctx.moveTo(155, lidY - 2);
+        ctx.quadraticCurveTo(181, lidY + 8 * closure, 207, lidY - 1);
         ctx.stroke();
         ctx.restore();
       }
@@ -1919,12 +2294,12 @@
       // Two clipped draws rotate the same pixels; no full-frame swaps or fades.
       const sx = width / 460, sy = height / 600;
       const arm = () => {
-        ctx.moveTo(65, 245); ctx.lineTo(101, 245);
+        ctx.moveTo(45, 245); ctx.lineTo(101, 245);
         ctx.lineTo(111, 239); ctx.lineTo(145, 245);
         ctx.lineTo(158, 278); ctx.lineTo(174, 301);
         ctx.lineTo(179, 332); ctx.lineTo(166, 349);
         ctx.lineTo(139, 341); ctx.lineTo(114, 310);
-        ctx.lineTo(65, 292); ctx.closePath();
+        ctx.lineTo(45, 292); ctx.closePath();
       };
       ctx.save();
       ctx.translate(-width * 0.5, -height);
@@ -1934,8 +2309,8 @@
       ctx.drawImage(image, 0, 0, 460, 600);
       ctx.restore();
       const elapsed = Math.max(0, (now - this.poseEnteredAt) * 0.001);
-      const easeIn = Math.min(1, elapsed / 0.25);
-      const angle = Math.sin(elapsed * Math.PI * 2 * 1.5) * 0.045 * easeIn;
+      const easeIn = Math.min(1, elapsed / 0.30);
+      const angle = Math.sin(elapsed * Math.PI * 2 * 1.3) * 0.036 * easeIn;
       ctx.save();
       ctx.translate(174, 325); ctx.rotate(angle); ctx.translate(-174, -325);
       ctx.beginPath(); arm(); ctx.clip();

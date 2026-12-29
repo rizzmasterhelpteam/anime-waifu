@@ -129,6 +129,35 @@ test("authored jumps reach every cel and land even during slow Android rendering
   }
  }
 });
+test("short voice jumps land before cleanup and a second touch can interrupt the flight",()=>{
+ for(const character of ["seraphina","gothic_red"]){
+  const meta=JSON.parse(readFileSync(new URL(`../assets/reaction-motion/${character}/touch.json`,import.meta.url),"utf8"));
+  const p=new TouchPosePlayer(character,x=>x);
+  p.meta=meta;p.bitmap={};p.motionMeta=meta;
+  for(const id of ["tap","double_tap"])p.motionCache.set(id,{...meta.clips[id],image:{}});
+  const duration=scope.WAIFU_TOUCH.jumpDuration(character,.92);
+  assert.equal(duration,1.55);
+  for(const interrupted of [false,true]){
+   p.play("double_tap",{duration},0);
+   let last,landed=false,finished=false;
+   for(let t=0;t<4000 && p.active;t+=1000/60){
+    if(interrupted && t>550 && !p.pending && p.active.id==="double_tap")p.play("tap",{},t);
+    const frame=p.resolve(t);
+    if(!frame)break;
+    if(frame.frame.id==="tap")assert.equal(last,0);
+    else{
+      if(frame.motionIndex===0 && t>600)landed=true;
+      if(t>600 && !interrupted)assert.ok(t<duration*1000+80);
+      last=frame.motionIndex;
+    }
+    if(frame.frame.id==="tap")finished=true;
+   }
+   assert.ok(landed);
+   assert.equal(finished,interrupted);
+   assert.equal(p.active,null);
+  }
+ }
+});
 test("the renderer rejects transparent pixels and classifies standing head and hand regions",()=>{
  const proto=scope.WaifuMeshAnimator.prototype;
  const poses={seraphina:{head:[230,110],hand:[170,380],body:[230,420]},gothic_red:{head:[230,120],hand:[146,425],body:[230,430]},demon_queen:{head:[230,140],hand:[336,330],body:[230,420]}};

@@ -161,38 +161,13 @@ end $$;
 revoke all on function public.buddy_reminder(uuid,text,jsonb) from public,anon,authenticated;
 grant execute on function public.buddy_reminder(uuid,text,jsonb) to service_role;
 
--- Text chat is a bounded premium fallback independent of connected voice minutes.
-create table public.buddy_text_days (
-  user_id uuid not null references auth.users on delete cascade,
-  day date not null,
-  requests integer not null default 0 check(requests between 0 and 30),
-  primary key(user_id,day)
-);
-alter table public.buddy_text_days enable row level security;
-revoke all on public.buddy_text_days from public,anon,authenticated;
-grant all on public.buddy_text_days to service_role;
-create function public.buddy_reserve_text(p_user uuid,p_character text)
-returns boolean language plpgsql security invoker set search_path=public,pg_temp as $$
-declare allowance jsonb; remaining integer;
-begin
-  allowance:=public.android_commerce(p_user);
-  if not coalesce((allowance->>'active')::boolean,false) or not coalesce(allowance->'ownedCharacters' ? p_character,false) then return false; end if;
-  insert into public.buddy_text_days(user_id,day,requests) values(p_user,(now() at time zone 'UTC')::date,1)
-    on conflict(user_id,day) do update set requests=buddy_text_days.requests+1 where buddy_text_days.requests<30
-    returning requests into remaining;
-  delete from public.buddy_text_days where user_id=p_user and day<(now() at time zone 'UTC')::date-7;
-  return remaining is not null;
-end $$;
-revoke all on function public.buddy_reserve_text(uuid,text) from public,anon,authenticated;
-grant execute on function public.buddy_reserve_text(uuid,text) to service_role;
-
--- Provider-reported usage, no chat or audio contents. Used for cost estimation.
+-- Provider-reported usage, no conversation or audio contents. Used for cost estimation.
 create table public.buddy_ai_usage (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users on delete cascade,
   character text not null check (character in ('seraphina','gothic_red','demon_queen')),
   model text not null,
-  mode text not null check(mode in ('voice','text')),
+  mode text not null check(mode = 'voice'),
   reported jsonb not null default '{}',
   connected_ms bigint not null default 0 check(connected_ms>=0),
   recorded_at timestamptz not null default now()

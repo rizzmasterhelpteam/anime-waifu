@@ -183,7 +183,8 @@
         }
 
         // Cooldown check for contextual reactions
-        if (provenance === "contextual") {
+        // Voice turns already have a one-cue limit, even for consecutive short replies.
+        if (provenance === "contextual" && !request.voiceTurn) {
           const now = Date.now();
           const last = this.lastTriggerTimes.get(actionId) || 0;
           if (now - last < this.cooldownSeconds * 1000) {

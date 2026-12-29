@@ -30,6 +30,7 @@ public class AssistantNativePlugin extends Plugin implements PurchasesUpdatedLis
     }
     @PluginMethod public void status(PluginCall call) {
         JSObject result=new JSObject();result.put("debug",BuildConfig.DEBUG);
+        result.put("versionCode",BuildConfig.VERSION_CODE);
         result.put("overlayEnabled",preferences().getBoolean("overlay",false)&&Settings.canDrawOverlays(getContext())&&preferences().getLong("overlayUntil",0)>System.currentTimeMillis());
         call.resolve(result);
     }
@@ -88,8 +89,34 @@ public class AssistantNativePlugin extends Plugin implements PurchasesUpdatedLis
         call.resolve();
     }
 
+    @PluginMethod public void floatingInput(PluginCall call) {
+        String id=call.getString("id","");
+        if(id.isEmpty()){call.reject("Missing microphone session");return;}
+        if(!Boolean.TRUE.equals(call.getBoolean("enabled"))) {
+            VoiceCaptureService.stopCapture(id);
+            call.resolve();
+            return;
+        }
+        try {
+            VoiceCaptureService.capture(id,pcm->{
+                JSObject frame=new JSObject();
+                frame.put("id",id);
+                if(pcm!=null) frame.put("pcm",pcm);
+                notifyListeners("floatingAudio",frame);
+            });
+            call.resolve();
+        } catch(RuntimeException error) {
+            call.reject("Android could not open the microphone.");
+        }
+    }
+
+    @PluginMethod public void floatingSignal(PluginCall call) {
+        FloatingCharacterService.signal(call.getString("state","off"));
+        call.resolve();
+    }
+
     @PluginMethod public void floatingMouth(PluginCall call) {
-        FloatingCharacterService.showMouth(call.getDouble("openness", 0.0));
+        FloatingCharacterService.showMouth(call.getString("character", ""), call.getDouble("openness", 0.0), call.getString("face", ""));
         call.resolve();
     }
 
@@ -101,7 +128,8 @@ public class AssistantNativePlugin extends Plugin implements PurchasesUpdatedLis
 
     @PluginMethod public void floatingReaction(PluginCall call) {
         FloatingCharacterService.showReaction(call.getString("character", ""), call.getString("command", ""),
-            call.getDouble("duration", 2.5), call.getDouble("intensity", 1.0), Boolean.TRUE.equals(call.getBoolean("explicit",false)));
+            call.getDouble("duration", 2.5), call.getDouble("intensity", 1.0), Boolean.TRUE.equals(call.getBoolean("explicit",false)),
+            call.getDouble("speechLeadMs", -1.0));
         call.resolve();
     }
 

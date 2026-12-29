@@ -19,7 +19,7 @@ test("notification planning respects overnight quiet hours and follow-up frequen
   assert.equal(planNotifications(reminders,defaultReminderOptions,"seraphina",now).length,0);
 });
 
-test("assistant schema preserves memory and isolates reminders and text quota by account",async()=>{
+test("assistant schema preserves memory and isolates reminders by account",async()=>{
   const db=new PGlite();
   const a="10000000-1111-1111-1111-111111111111",b="20000000-1111-1111-1111-111111111111";
   try {
@@ -53,10 +53,6 @@ test("assistant schema preserves memory and isolates reminders and text quota by
     await memory('save',{note:'Learning piano',kind:'follow_up'});
     assert.equal((await memory('start')).openingId,null);
     assert.ok((await memory('search',{query:'dance'})).matches.length);
-    const reserve=async user=>(await db.query('select public.buddy_reserve_text($1,$2) r',[user,'seraphina'])).rows[0].r;
-    assert.equal(await reserve(b),false);
-    for(let i=0;i<30;i++)assert.equal(await reserve(a),true);
-    assert.equal(await reserve(a),false);
     await db.query("insert into buddy_ai_usage(user_id,character,model,mode,connected_ms,reported) values($1,'seraphina','live','voice',1000,$2)",[a,JSON.stringify({reports:[{promptTokenCount:4,responseTokenCount:6},{promptTokenCount:10,responseTokenCount:3,thoughtsTokenCount:1}]})]);
     const usage=(await db.query('select calls::int,connected_ms::int,reported_input_tokens::int,reported_output_tokens::int,reported_thinking_tokens::int from buddy_ai_usage_daily')).rows[0];
     assert.deepEqual(usage,{calls:1,connected_ms:1000,reported_input_tokens:14,reported_output_tokens:9,reported_thinking_tokens:1});

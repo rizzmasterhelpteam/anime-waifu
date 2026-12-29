@@ -11,6 +11,10 @@ verify_jwt = false
 # Validates the caller with Auth before issuing a constrained, short-lived token.
 verify_jwt = false
 
+[functions.android-fish]
+# Android WebView sends the session JWT in the first encrypted frame.
+verify_jwt = false
+
 [functions.android-access]
 # The function verifies Supabase tokens and Google Pub/Sub push identity.
 verify_jwt = false
@@ -19,10 +23,10 @@ verify_jwt = false
 # Validates the user with Supabase Auth before access.
 verify_jwt = false
 
-[functions.buddy-text]
-# Authenticated in the function before allocating the daily quota.
-verify_jwt = false
-
 [functions.buddy-journal]
 # Generation uses X-Journal-Secret (or service role); lookup validates the user's bearer JWT.
+verify_jwt = false
+
+[functions.fish-control]
+# Requires a private Railway token and validates the signed-in user on session start.
 verify_jwt = false

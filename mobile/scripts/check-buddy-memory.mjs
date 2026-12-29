@@ -9,7 +9,7 @@ create role authenticated;create role anon;create role service_role bypassrls;
 create function auth.uid() returns uuid language sql as 'select null::uuid';
 create function auth.jwt() returns jsonb language sql as 'select null::jsonb';
 insert into auth.users values('${user}'),('${other}');`);
-for (const migration of ['20261126120000_companion_memory','20261129075101_android_membership','20261212170000_buddy_memory']){
+for (const migration of ['20261126120000_companion_memory','20261129075101_android_membership','20261212170000_buddy_memory','20261223182811_buddy_assistant','20261224160000_buddy_character_journal','20261229000000_buddy_continuity']){
   await db.exec(readFileSync(new URL('../../supabase/migrations/'+migration+'.sql',import.meta.url),'utf8'))
 }
 await db.exec(`insert into public.companion_memory(user_id,notes) values('${user}','likes tea');
@@ -42,8 +42,34 @@ assert.equal((await run('search',{query:'waltz'})).matches.length,0)
 const tea=(await run('search',{query:'mint'})).matches[0]
 assert.ok((await run('delete',{id:tea.id,previous:tea.note})).deleted)
 for(let n=0;n<8;n++) await run('save',{note:'lesson '+n})
-assert.ok((await run('resume')).recap.length<=4)
+assert.ok((await run('resume')).recap.length<=12)
 assert.equal((await run('search',{query:'lesson'})).matches.length,3)
+const next=await run('start')
+assert.equal((await run('resume')).opening,next.opening)
+assert.notEqual((await run('start')).opening,next.opening)
+for(let n=0;n<7;n++) assert.ok((await run('checkpoint',{callId:'session-'+n,summary:'Conversation '+n})).saved)
+assert.ok((await run('checkpoint',{callId:'session-6',summary:'Revision',mood:'annoyed',cause:'banter'})).saved)
+const after=await run('resume')
+assert.equal(after.recent.length,5)
+assert.equal(after.recent[0].note,'Revision')
+assert.equal(after.emotion.mood,'annoyed')
+assert.equal((await run('resume',{},'gothic_red')).emotion,null)
+assert.equal((await run('search',{query:'Revision'},'demon_queen')).matches.length,0)
+assert.ok((await run('checkpoint',{mood:'unknown'})).invalid)
+assert.ok((await run('checkpoint',{mood:'neutral'})).saved)
+assert.equal((await run('resume')).emotion,null)
+await run('checkpoint',{mood:'annoyed'})
+await db.exec("update public.buddy_continuity set mood_at=now()-interval '4 hours'")
+assert.equal((await run('resume')).emotion,null)
+assert.ok((await run('forget',{id:after.recent[0].id,previous:'Revision'})).deleted)
+assert.equal((await run('resume')).recent.length,4)
+assert.ok((await run('clear')).invalid)
+assert.ok((await run('clear',{confirm:true})).cleared)
+assert.equal((await run('list')).notes.length,0)
+for(const [kind,limit] of [['shared',25],['personal',40],['follow_up',15]]){
+  for(let n=0;n<limit;n++)assert.ok((await run('save',{kind,note:kind+n})).saved)
+  assert.ok((await run('save',{kind,note:kind+' overflow'})).limit)
+}
 await db.exec('set role authenticated')
 await assert.rejects(run('list'),/permission denied/)
 await db.close()

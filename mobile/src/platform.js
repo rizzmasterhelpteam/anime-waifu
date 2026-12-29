@@ -181,6 +181,7 @@ export function setVoiceHandlers(onCue, onStatus) {
   statusHandler = onStatus;
 }
 const recallCache = new Map();
+export function invalidateRecall() { recallCache.clear(); }
 const journalCache = new Map();
 export function setVoiceSettings(character, memory) {
   if (currentCharacter !== character || memoryAllowed !== memory) recallCache.clear();
@@ -188,7 +189,28 @@ export function setVoiceSettings(character, memory) {
   currentCharacter = character;
   memoryAllowed = memory;
 }
+async function openFloatingInput(onFrame, onEnded) {
+  const id = crypto.randomUUID();
+  const listener = await Native.addListener("floatingAudio", frame => {
+    if (frame.id !== id) return;
+    if (!frame.pcm) onEnded();
+    else onFrame(window.WAIFU_VOICE_AUDIO.decodePCM(frame.pcm));
+  });
+  const close = () => {
+    listener.remove().catch(() => {});
+    Native.floatingInput({id, enabled:false}).catch(() => {});
+  };
+  try {
+    await Native.floatingInput({id, enabled:true});
+    return close;
+  } catch (error) {
+    close();
+    throw error;
+  }
+}
+
 export async function loadRuntime() {
+  if (isAndroid) window.openFloatingInput = openFloatingInput;
   globalThis.chrome = {
     runtime: {
       id: "android-assistant",
@@ -212,9 +234,7 @@ export async function loadRuntime() {
               code: "VOICE_LIMIT",
               error: "No voice time is available.",
             };
-          return {
-            ok: true,
-            ...(await api("companion-voice", {
+          const options = {
               character: msg.character,
               androidCommerce: Boolean(access.checkoutEnabled),
               motionVersion: msg.motionVersion,
@@ -223,13 +243,27 @@ export async function loadRuntime() {
               memoryEnabled: memoryAllowed,
               memoryNotes: true,
               memoryVersion: 2,
+              continuityVersion: 1,
+              callId: msg.intentId,
               reactionPoses: true,
               remindersEnabled:isAndroid && reminderContext.options.enabled && Boolean(reminderContext.user),
               timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
               journalVersion:msg.journalVersion,
               journalReconnect:msg.journalReconnect,
-            })),
           };
+          if (isAndroid && !options.androidCommerce && !msg.geminiFallback && !msg.resumptionHandle) {
+            const {versionCode} = await Native.status().catch(()=>({}));
+            if (Number.isSafeInteger(versionCode) && versionCode >= 3) {
+              const {data:{session}} = await cloud.auth.getSession();
+              if (!session?.access_token) return {ok:false,code:"AUTH_REQUIRED",error:"Sign in to use voice."};
+              const model = "fish-audio/realtime-1-mini";
+              return {ok:true,model,fishAuth:{
+                authorization:"Bearer "+session.access_token,
+                options:{...options,androidVersionCode:versionCode,liveModel:model},
+              }};
+            }
+          }
+          return {ok:true,...(await api("companion-voice",options))};
         }
         if (msg.type === "WAIFU_LOOKUP_JOURNAL") {
           if (currentCharacter !== msg.character) return { ok:false, match:null };
@@ -250,8 +284,8 @@ export async function loadRuntime() {
           if (msg.tool === "schedule_reminder") return scheduleConversationReminder(msg.character,msg.args,msg.toolId);
           if (!memoryAllowed || currentCharacter !== msg.character) return { ok:false };
           const operation = msg.tool === "search_memory" ? "search" :
-            msg.tool === "forget_memory" ? "forget" : "save";
-          const payload = msg.args || { note:msg.note };
+            msg.tool === "forget_memory" ? "forget" : msg.tool === "checkpoint" ? "checkpoint" : "save";
+          const payload = operation === "checkpoint" ? {...msg.args,callId:msg.intentId} : msg.args || { note:msg.note };
           const key = [msg.intentId,msg.character,payload.query].join(":");
           if (operation === "search" && recallCache.has(key)) return recallCache.get(key);
           if (operation !== "search") recallCache.clear();
@@ -261,12 +295,18 @@ export async function loadRuntime() {
             const {data:saved,error} = await cloud.rpc("append_companion_note",{p_note:payload.note});
             return {ok:!error,saved:saved === true};
           }
-          const result = {ok:true,...data};
+          const result = {ok:!data.denied && !data.invalid && !data.conflict && !data.limit,...data};
           if (operation === "search" && recallCache.size < 12) recallCache.set(key,result);
           return result;
         }
         if (msg.type === "WAIFU_AI_ACTION") {
-          if (msg.selectTarget) return { ok: true, tabId: 1 };
+          if (msg.selectTarget) {
+            if (msg.prepareCue) {
+              const prepared = await cueHandler?.({ character: msg.character, prepareCue: msg.prepareCue });
+              if (!prepared?.ok) return { ok:false, error:"The character cannot perform that motion." };
+            }
+            return { ok: true, tabId: 1 };
+          }
           return cueHandler
             ? await cueHandler(msg)
             : { ok: false, error: "Your character is loading." };

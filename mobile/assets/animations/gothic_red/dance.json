@@ -1,10 +1,11 @@
 {
-  "id": "dance-primary",
+  "id": "gothic_red",
+  "source": "Person_dancing_on_green_screen_76c716b8_1080p.mp4",
+  "width": 640,
+  "height": 840,
   "fps": 24,
   "frameCount": 240,
   "duration": 10.0,
-  "width": 640,
-  "height": 840,
   "columns": 3,
   "framesPerPage": 6,
   "pages": [
@@ -49,12 +50,16 @@
     "assets/animations/gothic_red/dance-38.webp",
     "assets/animations/gothic_red/dance-39.webp"
   ],
-  "source": "Person_dancing_on_green_screen_76c716b8_1080p.mp4",
   "anchor": [
     0.5,
     1
   ],
   "registered": true,
   "continuousEndpoints": true,
-  "stabilizedRegions": "dress"
+  "registeredToIdle": true,
+  "artwork": "video-affine",
+  "fitVersion": 10,
+  "baseVariant": "76c716b8",
+  "exactIdleEndpoints": false,
+  "stabilizedRegions": "tights-hair"
 }

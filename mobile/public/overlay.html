@@ -1,5 +1,8 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Floating character</title>
 <style>html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}body{display:flex;align-items:flex-end;justify-content:center}canvas{display:block;filter:drop-shadow(0 4px 3px #1a102b33)}</style></head><body><canvas aria-label="Floating character"></canvas>
+<link rel="stylesheet" href="voice-orb.css">
+<span id="voice-orb" data-state="off" aria-hidden="true"></span>
+<script src="voice-orb.js"></script>
 <script>globalThis.chrome={runtime:{getURL:path=>new URL(path,location.href).href}};</script>
 <script src="dance-video.js"></script>
 <script src="runtime/shared/defaults.js"></script><script src="runtime/shared/dance-player.js"></script><script src="runtime/content/animator.js"></script>
@@ -26,15 +29,15 @@ function cancelFloatingDance(){
   if(actor.behavior?.id==='dance')actor.behavior=null;
   actor.cancelDance();
 }
-function cancelFloatingMotion(){
+function cancelFloatingMotion(keepReaction=false){
   motionRevision++;clearTimeout(motionTimer);motionTimer=null;
   clearTimeout(expressionTimer);expressionTimer=null;
   if(actor.behavior?.id==='staffStamp')actor.behavior=null;
   if(voiceJump)touch.cancel();voiceJump=false;
-  actor.cancelVoiceAction();
+  actor.cancelVoiceAction({keepReaction});
 }
 async function playFloatingDance(){
-  if(character!=='seraphina'||dragging)return false;
+  if(character==='demon_queen'||dragging)return false;
   if(actor.behavior?.id==='dance')actor.dancePlayer?.advanceVariant();
   cancelFloatingDance();const generation=danceRevision;
   try{
@@ -69,6 +72,7 @@ window.floatingTouch=(e)=>{
   if(!e||!Number.isFinite(e.x)||!Number.isFinite(e.y))return;
   if(e.type==='down'){
     pressZones.set(e.id,actor.getTouchZone(e.nx*innerWidth,e.ny*innerHeight)||'body');
+    touch.preparePress(pressZones.get(e.id));
     if(pressZones.size>8)pressZones.delete(pressZones.keys().next().value);
   }else if(e.type==='up'||e.type==='cancel'){
     holdPressed=false;
@@ -85,7 +89,7 @@ window.floatingHold=()=>{holdPressed=true;touchAction('hold',{held:true});};
 window.floatingDrag=(active,released=false)=>{
   if(active){
     touchRevision++;voicePriorityUntil=0;
-    if(character==='seraphina')cancelFloatingDance();
+    cancelFloatingDance();
     touch.cancel();reactions.cancel();cancelFloatingMotion();
     dragging=true;actor.setDragging(true);actor.setPointerLook(0,0,0,0);
   }else{
@@ -98,60 +102,79 @@ window.floatingDrag=(active,released=false)=>{
 window.floatingSwipe=direction=>touchAction('swipe',{direction});
 window.floatingAccessibilityTap=()=>touchAction('tap');
 window.floatingWalk=(moving,direction,speed)=>{if(moving&&actor.behavior?.id==='dance')cancelFloatingDance();actor.setWalking(moving,direction,speed);};
-window.floatingMouth=(openness)=>{
-  if(openness>0) actor.setConversationMode(true);
-  actor.setMouthOpen(openness);
+window.floatingMouth=(openness,face,source)=>{
+  if(source && source!==character)return;
+  if(openness>.04)window.floatingSignal('speaking',openness);
+  if(openness>0 || face) actor.setConversationMode(true);
+  actor.setSpeechFrame(openness,face);
   if(openness>.12&&voiceCaption!=='speaking'){voiceCaption='speaking';showContext('speaking');}
 };
-window.floatingReaction=async(command,duration,intensity,explicit=false)=>{
-  if(command==='listen'){actor.setConversationMode(true);if(!dragging)actor.showVoiceListening();if(voiceCaption!=='listening'){voiceCaption='listening';showContext('listening');}return;}
+window.floatingReaction=async(command,duration,intensity,explicit=false,speechLeadMs=null)=>{
+  if(command==='listen' && speechLeadMs==null && !explicit)window.floatingSignal('listening',intensity);
+  if(command.startsWith('prepare:')){
+    const pose=command.slice(8);
+    if(!dragging)actor.prepareSpeech(pose==='idle'?null:pose);
+    return;
+  }
+  if(command==='listen' && speechLeadMs==null && !explicit){actor.setConversationMode(true);if(!dragging)actor.showVoiceListening();if(voiceCaption!=='listening'){voiceCaption='listening';showContext('listening');}return;}
   const revision=++reactionRevision;
   if(command==='stop'){cancelFloatingDance();cancelFloatingMotion();actor.setConversationMode(false);actor.setMouthOpen(0);voiceCaption='';voicePriorityUntil=0;pendingExplicit=null;return;}
-  if(command==='cancel'){cancelFloatingDance();cancelFloatingMotion();return;}
-  if(command==='dance'&&character==='seraphina'){
+  if(command==='cancel'){cancelFloatingDance();cancelFloatingMotion(actor.conversationMode && reactions.settle());return;}
+  if(command==='dance'&&character!=='demon_queen'){
     if(dragging){if(explicit)pendingExplicit={at:performance.now(),args:[command,duration,intensity,explicit]};return;}
-    if(await playFloatingDance()){voicePriorityUntil=performance.now()+10000;showContext('dance');}
+    if(await playFloatingDance()){voicePriorityUntil=actor.behavior.until;showContext('dance');}
     return;
   }
   if(dragging){if(explicit)pendingExplicit={at:performance.now(),args:[command,duration,intensity,explicit]};return;}
   if(touch.active&&!explicit)return;
+  if(command==='motion:jump')duration=WAIFU_TOUCH.jumpDuration(character,duration);
   if(explicit){if(!command.startsWith('expression:')||!voiceJump)touch.cancel();voicePriorityUntil=performance.now()+duration*1000;}
   actor.setWalking(false);
   if(command.startsWith('expression:')){
     const id=command.slice(11);
     if(!WAIFU_REACTIONS.faceOnly.includes(id)&&!['blush','shy','embarrassed','mad','pout','laugh','surprised','confused','thinking'].includes(id))return;
     actor.setConversationMode(true);clearTimeout(expressionTimer);
+    if(reactions.active?.listening)reactions.settle();
     actor.setExpression(id,intensity);
     expressionTimer=setTimeout(()=>actor.setExpression('neutral',0),WAIFU_REACTIONS.facialDuration(id,duration)*1000);
     return;
   }
   if(command.startsWith('motion:')){
     const id=command.slice(7);
-    if(!['nod','head_shake','tilt','lean_in','chuckle','regal_lift','wing_flare','fold_arms','turn_away','look_back','point','victory','present','heart_pose','bow','stretch','ignore','jump','staff_slam'].includes(id))return;
-    if(['regal_lift','wing_flare','staff_slam'].includes(id)&&character!=='demon_queen')return;
-    cancelFloatingDance();cancelFloatingMotion();
+    if(!['nod','head_shake','tilt','lean_in','chuckle','regal_lift','wing_flare','fold_arms','turn_away','look_back','point','victory','present','heart_pose','bow','stretch','ignore','jump','staff_slam','refuse_dance'].includes(id))return;
+    if(['regal_lift','wing_flare','staff_slam','refuse_dance'].includes(id)&&character!=='demon_queen')return;
+    const strip=id==='staff_slam'||id==='refuse_dance';
+    cancelFloatingDance();cancelFloatingMotion(strip && speechLeadMs!=null);
     const generation=motionRevision;
-    if(id==='staff_slam'){
+    if(strip){
       await reactionAssets;
       if(generation!==motionRevision||dragging||actor.destroyed)return;
-      if(reactions.motionMeta?.clips.staff_slam&&reactions.play('staff_slam',{duration,intensity,restart:true})){
+      if(reactions.motionMeta?.clips[id]&&reactions.play(id,{duration,intensity,restart:speechLeadMs==null,speechLeadMs,provenance:explicit?'explicit':'contextual'})){
         actor.setConversationMode(true);actor.start();return;
       }
+      if(id==='refuse_dance'){reactions.play('upset',{duration,intensity,speechLeadMs});return;}
     }
     if(id==='staff_slam'){try{await actor.prepareDemonMotion('staffStamp');}catch{return;}}
-    if(id==='jump'&&character!=='demon_queen'){await touchAssets;duration=Math.min(duration,2.1);}
+    if(id==='jump'&&character!=='demon_queen')await touchAssets;
     if(generation!==motionRevision||dragging||actor.destroyed)return;
     actor.setConversationMode(true);
     voiceJump=id==='jump'&&character!=='demon_queen';
     actor.playVoiceAction(id,{duration,intensity,provenance:explicit?'explicit':'contextual'});
-    motionTimer=setTimeout(()=>{if(generation===motionRevision)cancelFloatingMotion();},duration*1000+80);
+    const finish=()=>{
+      if(generation!==motionRevision)return;
+      if(voiceJump&&touch.active){motionTimer=setTimeout(finish,90);return;}
+      cancelFloatingMotion();
+    };
+    motionTimer=setTimeout(finish,duration*1000+80);
     return;
   }
   if(!reactions.bitmap && (!await reactionAssets || revision!==reactionRevision))return;
   if(!WAIFU_REACTIONS.ids.includes(command))return;
   cancelFloatingDance();
   if(actor.voiceAction||actor.behavior?.id==='staffStamp'||voiceJump)cancelFloatingMotion();
-  if(reactions.play(command,{duration,intensity,restart:explicit})) actor.start();
+  if(reactions.play(command,{duration,intensity,restart:explicit && speechLeadMs==null,speechLeadMs,provenance:explicit?'explicit':'contextual'})) {
+    actor.setConversationMode(true);actor.start();
+  }
 };
 actor.preloadAll().then(()=>actor.start());
 addEventListener('resize',()=>actor.resize(Math.max(80,innerHeight-5)));

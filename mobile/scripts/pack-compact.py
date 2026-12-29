@@ -76,7 +76,8 @@ def encode_video(meta, destination, crf):
 def pack_dance(source):
     meta = json.loads(source.read_text(encoding="utf-8"))
     destination = COMPACT / source.parent.relative_to(MOBILE / "assets")
-    digest = encode_video(meta, destination / "dance.bin", 22.5)
+    crf = 26.0 if "gothic_red" in source.parts else 22.5
+    digest = encode_video(meta, destination / "dance.bin", crf)
     (destination / "source.sha256").write_text(digest + "\n")
     print(destination.name, (destination / "dance.bin").stat().st_size, flush=True)
 

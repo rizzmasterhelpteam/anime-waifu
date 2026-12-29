@@ -18,13 +18,20 @@
     const clip = meta.clips.greeting;
     const response = await fetch('/' + clip.path);
     if (!response.ok) throw Error('Missing greeting');
-    const sheet = await MobileDanceVideo.decodeMotion(meta, clip, await response.arrayBuffer());
+    // The launch wave shares its artwork with the in-room greeting.
+    const sheet = clip.video
+      ? await MobileDanceVideo.decodeMotion(meta, clip, await response.arrayBuffer())
+      : await createImageBitmap(await response.blob());
     return { sheet, columns: clip.columns, frameWidth: meta.width, frameHeight: meta.height };
   }
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
     loadGreeting().then(playGreeting).catch(() => {});
   }
   function playGreeting({ sheet, columns, frameWidth, frameHeight }) {
+    if (!intro.isConnected) {
+      sheet.close();
+      return;
+    }
     const { width, height } = canvas;
     ctx.imageSmoothingQuality = 'high';
     const frame = (n) => {
@@ -38,14 +45,18 @@
     canvas.style.background = 'none';
     const frames = [0,0,-1,-1,0,1,2,3,4,5,6,7,8,9,10,11,12,12,11,10,9,8,8,9,10,11,12];
     const waveStart = Math.max(start + 600, performance.now());
-    let previous = -1;
+    let index = -1;
+    let previous;
     function wave(now) {
       if (!intro.isConnected) {
         sheet.close();
         return;
       }
-      const index = Math.max(0, Math.floor((now-waveStart)/75));
-      const next = frames[Math.min(index, frames.length-1)];
+      // Startup work can block a paint. Catch up without skipping the blink
+      // or jumping directly to the raised hand.
+      const target = Math.max(0, Math.floor((now-waveStart)/75));
+      index = Math.min(index + 1, target, frames.length - 1);
+      const next = frames[index];
       if (next !== previous) frame(next);
       previous = next;
       if (index < frames.length-1) requestAnimationFrame(wave);

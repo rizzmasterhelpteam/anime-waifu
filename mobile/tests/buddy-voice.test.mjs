@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../../supabase/functions/companion-voice/index.ts',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'');
+const source = readFileSync(new URL('../../supabase/functions/_shared/voice-session.ts',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'').replace(/^export /gm,'') + '\nDeno.serve(req => voiceSession(req));';
 const journalSource = readFileSync(new URL('../../supabase/functions/_shared/character-journal.ts',import.meta.url),'utf8').replace(/^export /gm,'');
 const journalMod = {};
 vm.runInNewContext(transformSync(journalSource,{loader:'ts',target:'es2022'}).code,journalMod);
@@ -26,7 +26,7 @@ async function start(overrides={},denied=false) {
       if(url.endsWith('/consume_companion_voice_quota'))return Response.json({allowed:true});
       if(url.endsWith('/buddy_memory')){
         lookup=JSON.parse(options.body);
-        return Response.json(denied?{denied}:{openingId:'x',recap:[{id:'x',note:'Waltz practice'}]});
+        return Response.json(denied?{denied}:{emotion:{mood:'annoyed',intensity:0.7},opening:2,openingId:'x',recap:[{id:'x',note:'Waltz practice'}]});
       }
       if(url.endsWith('/buddy_journal_recap')){
         journalLookup=JSON.parse(options.body);
@@ -86,4 +86,17 @@ test('shared character journal loads read-only on voice start, skips reconnects,
   const retried=await start({journalVersion:1,journalReconnect:true});
   assert.equal(retried.journalLookup,undefined);
   assert.doesNotMatch(retried.config.systemInstruction,/Mend kyusu teapot/);
+});
+
+test('continuity follows memory and client capabilities, reconnects never consume a greeting',async()=>{
+  const result=await start({continuityVersion:1});
+  assert.equal(result.body.openingMood,'annoyed');
+  const fields=r=>r.config.tools[0].functionDeclarations.find(t=>t.name==='perform_companion_cue').parametersJsonSchema.properties;
+  assert.ok(fields(result).mood.enum.includes('neutral'));
+  assert.ok(fields(result).summary);
+  assert.equal(fields(await start()).summary,undefined);
+  assert.equal(fields(await start({continuityVersion:1,memoryEnabled:false})).mood,undefined);
+  const resumed=await start({journalReconnect:true});
+  assert.equal(resumed.lookup.p_action,'resume');
+  assert.match(resumed.config.systemInstruction,/Continue without greeting/);
 });

@@ -1,6 +1,6 @@
 (function(root){
  'use strict';
- const canonical=k=>(k==='gothic_red'||k==='crimson')?'gothic_red':'seraphina';
+ const canonical=k=>k==='demon_queen'?'demon_queen':(k==='gothic_red'||k==='crimson')?'gothic_red':'seraphina';
  const url=p=>chrome.runtime.getURL(p);
  async function resource(path,type){const r=await fetch(url(path),{signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error('Dance asset unavailable: '+path);return type==='json'?r.json():r.arrayBuffer();}
  const weight=(elapsed,duration)=>Math.max(0,Math.min(1,elapsed/.25,(duration-elapsed)/.25));
@@ -11,25 +11,42 @@
  const seraphinaIdle={eyeX:308,eyeY:235,soleY:816};
  const seraphinaDanceEnds=[{eyeX:314,eyeY:213,soleY:821},{eyeX:305,eyeY:214,soleY:821}];
  // The Android room recreates its animator when the user leaves and comes
- // back. Keep the order for the life of that WebView.
- const seraphinaShuffle = { variants: null, remaining: [], lastVariant: null };
+ // back. Keep each character's shuffle order for the life of that WebView.
+ const danceShuffles = {
+  seraphina: { variants: null, base: null, remaining: [], lastVariant: null },
+  gothic_red: { variants: null, base: null, remaining: [], lastVariant: null },
+ };
  class SpriteDance {
-  constructor(){this.prefetch=null;this.pages=new Map();this.pending=new Map();this.generation=0;this.meta=null;this.model=null;this.wanted=new Set([0,1]);this.cel=null;this.celIndex=-1;this.presentation=null;}
+  constructor(){this.prefetch=null;this.pages=new Map();this.pending=new Map();this.generation=0;this.meta=null;this.model=null;this.variant='';this.shuffleId='';this.wanted=new Set([0,1]);this.cel=null;this.celIndex=-1;this.presentation=null;}
   advanceVariant(){
-   if (!this.variant || !seraphinaShuffle.remaining.includes(this.variant)) return;
-   seraphinaShuffle.lastVariant = this.variant;
-   seraphinaShuffle.remaining = seraphinaShuffle.remaining.filter(id => id !== this.variant);
+   const order = danceShuffles[this.model];
+   const active = this.shuffleId || this.variant;
+   if (!order || !active || !order.remaining.includes(active)) return;
+   order.lastVariant = active;
+   order.remaining = order.remaining.filter(id => id !== active);
   }
   async prepare(key, shuffle = false){
    key = canonical(key);
-   if (key !== 'seraphina' || !shuffle) return this.prepareClip(key);
+   if (key === 'demon_queen') throw Error('Riha refuses to dance.');
+   const order = danceShuffles[key];
+   if (!order || !shuffle) return this.prepareClip(key);
 
    const generation = this.generation;
-   const order = seraphinaShuffle;
    if (!order.variants) {
-    const ids = await resource('assets/animations/seraphina/variants.json', 'json').catch(() => []);
+    const data = await resource(`assets/animations/${key}/variants.json`, 'json').catch(() => []);
     if (this.generation !== generation) throw Error('Dance cancelled');
-    order.variants ??= Array.isArray(ids) ? [...new Set(ids)].filter(id => /^[0-9a-f]{8}$/.test(id)) : [];
+    const valid = id => typeof id === 'string' && /^[0-9a-f]{8}$/.test(id);
+    if (Array.isArray(data)) {
+     order.base = null;
+     order.variants = [...new Set(data)].filter(valid);
+    } else if (data && Array.isArray(data.variants)) {
+     order.base = valid(data.base) ? data.base : null;
+     const list = order.base ? [order.base, ...data.variants] : data.variants;
+     order.variants = [...new Set(list)].filter(valid);
+    } else {
+     order.base = null;
+     order.variants = [];
+    }
    }
    if (!order.remaining.length) {
     order.remaining = order.variants.slice();
@@ -42,7 +59,8 @@
    }
 
    for (const id of order.remaining) {
-    const loading = this.prepareClip(key, id);
+    const isBase = order.base && id === order.base;
+    const loading = this.prepareClip(key, isBase ? '' : id, id);
     const attempt = this.generation;
     try {
      return await loading;
@@ -53,12 +71,13 @@
    return this.prepareClip(key);
   }
 
-  async prepareClip(key, variant = ''){
+  async prepareClip(key, variant = '', shuffleId = ''){
    if(this.model!==key||this.variant!==variant||!this.meta||this.video){
     this.release();
     const generation=this.generation;
     this.model=key;
     this.variant=variant;
+    this.shuffleId=shuffleId||variant;
     const directory = variant ? key + '/' + variant : key;
     const manifest=await resource(`assets/animations/${directory}/dance.json`,'json');
     if(generation!==this.generation)throw Error('Dance cancelled');
@@ -118,7 +137,7 @@
   }
   draw(ctx,behavior,now,x,y,w,h,beforeDraw,opaque=false,idle=null){
    const m=this.meta;if(!m)return false;
-   const alignedDance=opaque&&idle&&this.model==='seraphina';
+   const alignedDance=opaque&&idle&&(this.model==='seraphina'||this.model==='gothic_red');
    let elapsed=(now-behavior.start)/1000;
    if(alignedDance&&Number.isFinite(behavior.until)){
     // Start from the first actual paint and leave time to present exact idle
@@ -171,14 +190,14 @@
        layer.drawImage(idle,(m.width-idleWidth)/2,0,idleWidth,m.height);
       }
       layer.restore();
-     }else if(alignedDance && (index===0 || index===m.frameCount-1)){
+     }else if(alignedDance && m.exactIdleEndpoints !== false && (index===0 || index===m.frameCount-1)){
       const idleWidth = m.height * 460 / 600;
       layer.drawImage(idle, (m.width - idleWidth) / 2, 0, idleWidth, m.height);
      }else{
       layer.drawImage(bitmap,sourceX,sourceY,m.width,m.height,0,0,m.width,m.height);
      }
      this.celIndex=index;
-     if (this.variant && index === m.frameCount - 1) {
+     if ((this.shuffleId || this.variant) && index === m.frameCount - 1) {
       this.advanceVariant();
      }
      // The final cel has independent storage. Reuse its atlas slot now
@@ -210,7 +229,7 @@
    ctx.save();ctx.globalAlpha=opaque?1:weight(elapsed,m.duration);ctx.drawImage(bitmap,slot%m.columns*m.width,Math.floor(slot/m.columns)*m.height,m.width,m.height,x,y,w,h);ctx.restore();return true;
   }
   invalidatePresentation(){this.presentation=null;}
-  release(){this.generation++;this.video?.close();this.video=null;this.prefetch=null;for(const bitmap of this.pages.values())bitmap.close();this.pages.clear();this.pending.clear();this.meta=null;this.model=null;this.variant='';this.wanted=new Set([0,1]);this.cel=null;this.celIndex=-1;this.presentation=null;}
+  release(){this.generation++;this.video?.close();this.video=null;this.prefetch=null;for(const bitmap of this.pages.values())bitmap.close();this.pages.clear();this.pending.clear();this.meta=null;this.model=null;this.variant='';this.shuffleId='';this.wanted=new Set([0,1]);this.cel=null;this.celIndex=-1;this.presentation=null;}
  }
  class SkeletonDance {
   constructor(){this.model=null;this.scene=null;this.generation=0;}

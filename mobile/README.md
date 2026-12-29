@@ -4,7 +4,7 @@ An Android app alongside the existing browser extension. Built with React, Capac
 
 ## Test the app
 
-Install the debug build for version `0.0.1` with `android/gradlew :app:installDebug` from `mobile`. Android may ask you to allow installation from the app opening the APK. Choose **Developer preview · test build** on the welcome screen to test all three worlds, movement, activities and floating mode without purchasing anything. This preview exists only in debug builds and does not grant voice access or create a membership.
+Install the debug build for version `0.0.6` with `android/gradlew :app:installDebug` from `mobile`. Android may ask you to allow installation from the app opening the APK. Choose **Developer preview · test build** on the welcome screen to test all three worlds, movement, activities and floating mode without purchasing anything. This preview exists only in debug builds and does not grant voice access or create a membership.
 
 Floating mode is off by default. Open Settings → Floating character → Enable floating mode, then allow Android's display-over-other-apps permission. Return and enable it once more after granting access. Press Home to see the character. Drag to move her with a walking animation or tap her to return to the app. **Playful** lets her walk on her own and **Calm** keeps her in place. To turn floating mode off, use **Hide floating character** in Settings or **Hide** in the app's notification.
 
@@ -42,7 +42,13 @@ Connected voice is metered with a database row lock and one active session lease
 
 ## Accounts and live voice
 
-Uses the existing Supabase accounts and Gemini Edge Function. Add this exact URL to Supabase Authentication → URL Configuration → Redirect URLs:
+Android 0.0.5 and newer use the Railway WebSocket relay for Fish Realtime-1 Mini. Installed versions 3 and 4 still use the Supabase `android-fish` socket. Older clients, the extension and Play commerce use their existing Gemini paths. The same account works across versions. Version checks select the protocol and never grant membership.
+
+Railway builds the Dockerfile in `supabase/functions/android-fish` on the `railway-fish` branch. Configure `PORT=8080`, `SUPABASE_URL`, `OPENROUTER_API_KEY`, and a random `RELAY_TOKEN`. The service exposes `/health` and `/voice`. To rotate the relay token, update its SHA-256 fingerprint in `fish-control` and coordinate the two deployments. Keep all secrets server-side and never log socket frames.
+
+Deploy the Supabase `fish-control` function with its shared dependencies and gateway JWT verification disabled. It verifies the private relay token on each request and validates the caller's Supabase JWT on authorization. Supabase keeps its service key and runs `android_voice_access` for both routes. The relay meters connected time every 15 seconds, including silence, and releases the session on disconnect. A provider setup failure can select Gemini for the call. Account and quota denials stop the call. Set `ANDROID_FISH_ENABLED=false` on the appropriate host to disable new Fish calls.
+
+Uses the existing Supabase accounts. Add this exact URL to Supabase Authentication → URL Configuration → Redirect URLs:
 
 ```text
 com.vantalum.animebuddy://auth-callback
@@ -52,7 +58,9 @@ Email confirmation, password recovery and Google OAuth return through that deep 
 
 Live voice uses the existing character personalities, Japanese delivery instructions, listening cues, mouth animation, contextual expressions and requested movements. Android asks for microphone access on first use. With floating mode enabled, an active call can continue when you go Home or switch apps. The floating **Mic** button brings the app forward to start a new call, since Android requires a visible activity to start microphone capture in this flow. Once connected, use **End** on the overlay or **End voice** in the microphone notification to stop. Leaving the world inside the app also ends the call. Background voice still needs testing on a physical Android phone.
 
-Conversation memory defaults on for new settings. The existing saved preference is respected. Open Settings → Notes to edit or delete individual paragraphs. Characters can save up to 12 short notes about useful, nonsensitive details from voice conversations. Turning memory off disables note saving and excludes stored notes from new voice sessions. Notes use the existing user-owned Supabase memory row. No raw audio is stored by the Android app.
+Conversation memory defaults on for new settings. Turning it off excludes private memory from new calls. In Settings → Saved memories users can edit and delete paragraphs or confirm a full reset. Supabase retains up to 25 shared preferences, 40 personal notes per character, 15 follow-ups per account, and the five most recent short recaps per character. Existing records above a limit are preserved. A checkpoint can update a temporary character mood and overwrite the current call's recap. It is opportunistic and uses the same live model, with no second model or raw audio archive. An annoyed mood fades in three hours, other moods within twelve. The live model can resolve them sooner.
+
+On Fish the relay processes checkpoint fields on a cue. On Gemini the Android client must advertise continuityVersion 1. Notes and summaries are untrusted context. The initial read includes up to six recent shared and six character notes, with scoped keyword lookup for older details. The daily fictional journal is independent of private notes. For a new installation apply migrations through 20261229000000, seed the approved canon from supabase/seeds, initialize the Vault schedule with supabase/cron/initialize_buddy_journal.sql on the matching project and enable the cron script after deploying buddy-journal. Test with npm run test:memory from mobile and node tests/journal-checks.mjs from the root.
 
 ## Verification and release gaps
 

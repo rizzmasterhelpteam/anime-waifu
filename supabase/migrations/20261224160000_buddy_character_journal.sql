@@ -608,6 +608,24 @@ end $$;
 
 -- Read-only recap (never marks heard prematurely before confirmed playback/sharing).
 -- Enforces server-side character ownership when p_user is supplied.
+-- The membership-only installation predates the optional Play commerce RPC.
+create function public.buddy_journal_access(p_user uuid)
+returns jsonb language plpgsql security invoker set search_path='' as $$
+declare allowance jsonb;
+begin
+  if to_regprocedure('public.android_commerce(uuid,text,uuid,text)') is not null then
+    execute 'select public.android_commerce($1)' into allowance using p_user;
+    return allowance;
+  end if;
+  if exists(select 1 from public.android_memberships where user_id=p_user and expires_at>now()
+    and state in ('SUBSCRIPTION_STATE_ACTIVE','SUBSCRIPTION_STATE_CANCELED','SUBSCRIPTION_STATE_IN_GRACE_PERIOD')) then
+    return '{"active":true,"ownedCharacters":["seraphina","gothic_red","demon_queen"]}';
+  end if;
+  return '{}';
+end $$;
+revoke all on function public.buddy_journal_access(uuid) from public,anon,authenticated;
+grant execute on function public.buddy_journal_access(uuid) to service_role;
+
 create function public.buddy_journal_recap(
   p_user uuid,
   p_character text,
@@ -627,7 +645,7 @@ begin
   end if;
 
   if p_user is not null then
-    allowance := public.android_commerce(p_user);
+    allowance := public.buddy_journal_access(p_user);
     if not coalesce(allowance->'ownedCharacters' ? p_character, false)
        or not (coalesce((allowance->>'active')::boolean, false) or coalesce((allowance->>'remainingSeconds')::integer, 0) > 0) then
       return jsonb_build_object('denied', true, 'reason', 'character_locked', 'recap', '');
@@ -728,7 +746,7 @@ begin
     return jsonb_build_object('marked', false, 'reason', 'invalid');
   end if;
 
-  allowance := public.android_commerce(p_user);
+  allowance := public.buddy_journal_access(p_user);
   if not coalesce(allowance->'ownedCharacters' ? p_character, false)
      or not (coalesce((allowance->>'active')::boolean, false) or coalesce((allowance->>'remainingSeconds')::integer, 0) > 0) then
     return jsonb_build_object('denied', true, 'marked', false);
@@ -780,7 +798,7 @@ begin
     return jsonb_build_object('denied', true, 'reason', 'invalid_character');
   end if;
 
-  allowance := public.android_commerce(p_user);
+  allowance := public.buddy_journal_access(p_user);
   if not coalesce(allowance->'ownedCharacters' ? p_character, false)
      or not (coalesce((allowance->>'active')::boolean, false) or coalesce((allowance->>'remainingSeconds')::integer, 0) > 0) then
     return jsonb_build_object('denied', true, 'reason', 'character_locked');
@@ -904,3 +922,9 @@ grant execute on function
   public.buddy_journal_mark_heard(uuid, text, date),
   public.buddy_journal_lookup(uuid, text, text)
   to service_role;
+
+create index buddy_commitment_start on public.buddy_journal_commitments(opened_entry_id);
+create index buddy_commitment_end on public.buddy_journal_commitments(resolved_entry_id);
+create index buddy_entries_canon on public.buddy_journal_entries(character_id,backstory_version);
+create index buddy_state_canon on public.buddy_journal_state(character_id,backstory_version);
+create index buddy_state_last_entry on public.buddy_journal_state(last_valid_entry_id);

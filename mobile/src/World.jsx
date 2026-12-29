@@ -5,12 +5,12 @@ import {
   SquaresFour, Footprints, MusicNotes, Plant, Coffee,
   GearSix,
   ArrowsLeftRight,
-  ArrowLeft, ChatCircle, PaperPlaneRight,
+  ArrowLeft,
   X,
 } from "@phosphor-icons/react";
 import { roomWalk } from "./roomWalk.mjs";
 import { CallHoursSheet } from "./Commerce";
-import { setVoiceHandlers, voiceCommand, setVoiceSettings, isAndroid, Native, api, scheduleConversationReminder } from "./platform";
+import { setVoiceHandlers, voiceCommand, setVoiceSettings, isAndroid, Native } from "./platform";
 
 export default function World({
   character,
@@ -51,8 +51,6 @@ export default function World({
     [activity, setActivity] = useState(""),
     [sheet, setSheet] = useState(false);
   const [hoursOpen, setHoursOpen] = useState(false);
-  const [chatOpen,setChatOpen]=useState(false),[chatMessages,setChatMessages]=useState([]),[chatDraft,setChatDraft]=useState(""),[chatBusy,setChatBusy]=useState(false),[chatError,setChatError]=useState("");
-  const chatCue=useRef(null),chatGeneration=useRef(0), chatEnd=useRef(null);
   const [bubble, setBubble] = useState(character.greeting),
     [voice, setVoice] = useState({ state: "off" });
   useEffect(() => {
@@ -66,6 +64,10 @@ export default function World({
     return () => { mounted = false; onRoomReady(false); };
   }, [ready, character.id, onRoomReady]);
   const voiceActive = !["off", "blocked", "permission"].includes(voice.state);
+  useEffect(() => {
+    if (isAndroid && settings.floating)
+      Native.floatingSignal({state:voice.state}).catch(() => {});
+  }, [voice.state, settings.floating]);
   const voiceLimitReached = voice.code === "VOICE_LIMIT" ||
     (access.active && !access.checkoutEnabled && access.remainingSeconds <= 0);
   const warnTime = voiceActive && access.remainingSeconds > 0 && access.remainingSeconds <= 300;
@@ -74,12 +76,11 @@ export default function World({
     roomBack.current = () => {
       if (checkout.current) return true;
       if (hoursOpen) { setHoursOpen(false); return true; }
-      if (chatOpen) { setChatOpen(false); return true; }
       if (sheet) { setSheet(false); return true; }
       return false;
     };
     return () => { roomBack.current = null; };
-  }, [roomBack, sheet, hoursOpen, chatOpen]);
+  }, [roomBack, sheet, hoursOpen]);
 
   async function buyDuringCall(sku) {
     const id = call.current;
@@ -247,6 +248,7 @@ export default function World({
     switch(event.kind){
       case "press":
         touchPressed.current=true;
+        a.touchPlayer?.preparePress(event.zone);
         if(!voiceActive&&activity&&!activity.startsWith("touch:"))stopActivity({keepTouch:true});
         a.setPointerLook(0,-.15,0,-.12);
         return;
@@ -307,7 +309,8 @@ export default function World({
   function playReaction(id, options = {}) {
     const a = actor.current;
     if (!a || !ready || !a.reactionPlayer?.bitmap) return false;
-    const keepReaction=!!a.reactionPlayer.active?.motion || (options.provenance==="contextual" && a.reactionPlayer.active?.end-performance.now()>100);
+    const keepReaction=!!a.reactionPlayer.active?.motion || (options.speechLeadMs!=null && !!a.reactionPlayer.active) ||
+      (options.provenance==="contextual" && a.reactionPlayer.active?.end-performance.now()>100);
     stopActivity({keepReaction});
     const duration = options.duration || window.WAIFU_REACTIONS.duration[id];
     if (!a.reactionPlayer.play(id, { ...options, duration, restart:!keepReaction })) return false;
@@ -317,18 +320,34 @@ export default function World({
     const finish=()=>{if(a.reactionPlayer.active){later(finish,90);return;}setActivity("");};
     later(finish, Math.max(0,a.reactionPlayer.endAt-performance.now())+80);
     if (isAndroid && settings.floating) {
-      Native.floatingReaction({ character: character.id, command: id==="staff_slam"?"motion:staff_slam":id, duration,
-        intensity: options.intensity || 1, explicit: options.provenance==="explicit" }).catch(() => {});
+      Native.floatingReaction({ character: character.id, command: id === "staff_slam" || id === "refuse_dance" ? `motion:${id}` : id, duration,
+        intensity: options.intensity || 1, explicit: options.provenance==="explicit",
+        speechLeadMs: options.speechLeadMs }).catch(() => {});
     }
     return true;
   }
 
+  const refuseIndex = useRef(-1);
+  const RIHA_REFUSE_LINES = [
+    "A queen does not dance for mortals.",
+    "Silence, puny mortal. I am no jester.",
+    "Hmph. Entertaining you is beneath my crown.",
+    "Ask me to dance again and I’ll scorch your carpet.",
+  ];
   async function perform(action, options = {}) {
     if (action.startsWith("reaction:")) return playReaction(action.slice(9));
     const a = actor.current;
     if (!a || !ready) return false;
+    if (action === "dance" && character.id === "demon_queen") {
+      const next = (refuseIndex.current + 1 + Math.floor(Math.random() * (RIHA_REFUSE_LINES.length - 1))) % RIHA_REFUSE_LINES.length;
+      refuseIndex.current = next;
+      const clip = a.reactionPlayer?.motionMeta?.clips.refuse_dance ? "refuse_dance" : "upset";
+      const ok = playReaction(clip, { ...options, duration: 2.4, intensity: 1, restart: true });
+      showBubble(RIHA_REFUSE_LINES[next], "activity", 3200);
+      return ok;
+    }
     if(action==="staff_slam"&&a.reactionPlayer?.motionMeta?.clips.staff_slam)return playReaction("staff_slam",options);
-    const switchingDance = action === "dance" && activity === "dance" && a.dancePlayer?.variant;
+    const switchingDance = action === "dance" && activity === "dance" && Boolean(a.dancePlayer?.shuffleId || a.dancePlayer?.variant);
     if (switchingDance) a.dancePlayer.advanceVariant();
     stopActivity();
     const generation = activityGeneration.current;
@@ -357,7 +376,7 @@ export default function World({
           until: performance.now() + duration,
           manual: true,
         };
-        if (isAndroid && settings.floating && document.hidden && character.id === "seraphina") {
+        if (isAndroid && settings.floating && document.hidden && (character.id === "seraphina" || character.id === "gothic_red")) {
           Native.floatingReaction({ character: character.id, command: "dance", duration: duration / 1000,
             intensity: 1, explicit: options.provenance === "explicit" }).catch(() => {});
         }
@@ -408,7 +427,7 @@ export default function World({
           provenance: options.provenance || "explicit",
         });
         if (!result.ok) throw Error("That movement is not available yet.");
-        duration = (action==="jump"&&character.id!=="demon_queen"?Math.min(2.1,result.action.duration):result.action.duration) * 1000;
+        duration = (action==="jump" ? window.WAIFU_TOUCH.jumpDuration(character.id,result.action.duration) : result.action.duration) * 1000;
         if(action==="staff_slam"){
           await a.prepareDemonMotion("staffStamp");
           if(actor.current!==a||a.destroyed||activityGeneration.current!==generation)return false;
@@ -423,12 +442,19 @@ export default function World({
           intensity:result.action.intensity,explicit:result.action.provenance==="explicit"}).catch(()=>{});
       }
       if(["dance","garden","relax"].includes(action))showContext(action);
-      later(() => {
+      const finish = () => {
+        // A slow frame or a cold decode can extend the authored landing.
+        // Leave the activity locked until the player has drawn its last cel.
+        if (action==="jump" && a.touchPlayer?.active) {
+          later(finish,90);
+          return;
+        }
         a.behavior = null;
         a.setWalking(false);
         a.cancelVoiceAction();
         setActivity("");
-      }, duration + 80);
+      };
+      later(finish, duration + 80);
       return true;
     } catch (error) {
       if (actor.current !== a || activityGeneration.current !== generation)
@@ -522,25 +548,53 @@ export default function World({
   useEffect(() => {
     const a = actor.current;
     if (!a) return;
-    a.setConversationMode(voiceActive || chatOpen);
+    a.setConversationMode(voiceActive);
+    if (voiceActive && character.id === "demon_queen") a.reactionPlayer?.loadMotion("staff_slam");
     a.reducedMotion = { matches: false };
     setVoiceSettings(character.id, settings.memory);
     const applyCue = async (msg) => {
         if (msg.character && msg.character !== character.id)
           return { ok: false };
+        if (msg.waitingForReply) {
+          if (isAndroid && settings.floating && document.hidden)
+            Native.floatingSignal({state:"thinking"}).catch(() => {});
+          return {ok:true};
+        }
+        if (msg.prepareCue) {
+          const cue = msg.prepareCue;
+          const value = controller.current.validate(cue);
+          if (!value.ok || dragOrigin.current || !ready) return {ok:false};
+          const pose = window.WAIFU_REACTIONS.cuePose(character.id, cue) ||
+            (cue.action==="staff_slam" ? "staff_slam" :
+             cue.action==="dance" && character.id==="demon_queen" ? "refuse_dance" : null);
+          a.prepareSpeech(pose);
+          if(cue.action==="jump" && character.id!=="demon_queen")a.touchPlayer?.loadMotion("double_tap");
+          if(isAndroid && settings.floating && document.hidden)
+            Native.floatingReaction({character:character.id,command:"prepare:"+(pose || "idle")}).catch(()=>{});
+          if (cue.action === "garden") a.loadSpriteDirect("garden").catch(() => {});
+          // The full staff sequence has no three-pose fallback. Finish its
+          // decode while the blocking tool is waiting for confirmation.
+          if (cue.action === "staff_slam" && a.reactionPlayer?.motionMeta?.clips.staff_slam) {
+            const clip = await a.reactionPlayer.loadMotion("staff_slam");
+            if (!clip || actor.current !== a) return {ok:false};
+          }
+          return { ok: true };
+        }
         if (msg.stop) {
-          stopActivity();
+          a.resetSpeechFrame();
+          const settling=a.reactionPlayer?.settle();
+          stopActivity({keepReaction:settling});
           voicePriorityUntil.current=0;
-          if (isAndroid && settings.floating) Native.floatingReaction({ character: character.id, command: "cancel" }).catch(() => {});
+          if (settling && isAndroid && settings.floating) Native.floatingReaction({ character: character.id, command: "cancel" }).catch(() => {});
           return { ok: true };
         }
         if (typeof msg.mouthOpen === "number") {
-          a.setMouthOpen(msg.mouthOpen);
+          a.setSpeechFrame(msg.mouthOpen, msg.speechFace);
           if(voiceActive&&msg.mouthOpen>.12&&voiceCaption.current!=="speaking"){
             voiceCaption.current="speaking";showContext("speaking","voice");
           }
           if (isAndroid && backgroundVoice.current && document.hidden) {
-            Native.floatingMouth({ openness: msg.mouthOpen }).catch(() => {});
+            Native.floatingMouth({ character:character.id, openness:msg.mouthOpen, face:msg.speechFace || "" }).catch(() => {});
           }
         }
         if (msg.listening) {
@@ -549,7 +603,7 @@ export default function World({
             voiceCaption.current="listening";showContext("listening","voice");
           }
           if (isAndroid && settings.floating && document.hidden)
-            Native.floatingReaction({ character: character.id, command: "listen" }).catch(() => {});
+            Native.floatingReaction({ character: character.id, command: "listen", intensity:msg.micLevel || .35 }).catch(() => {});
         }
         if (msg.action || msg.expression) {
           const value = controller.current.validate(msg);
@@ -563,19 +617,20 @@ export default function World({
               intensity: value.expression?.intensity ?? value.action?.intensity,
               provenance:explicit?"explicit":"contextual",
               action:value.action?.id,
+              speechLeadMs: msg.speechLeadMs,
             })) return { ok: false, error: "The expression is still loading." };
             controller.current.recordTrigger(value.action?.id || value.expression?.id);
-            if(explicit)voicePriorityUntil.current=performance.now()+1000*(value.action?.duration??value.expression?.duration??2.5);
+            if(explicit)voicePriorityUntil.current=Math.max(performance.now()+1000*(value.action?.duration??value.expression?.duration??2.5),a.reactionPlayer.endAt);
             return { ok: true };
           }
           if (value.action && value.action.kind !== "expression") {
             if (!(await perform(value.action.id, { provenance: value.action.provenance,
-              duration: value.action.duration, intensity: value.action.intensity })))
+              duration: value.action.duration, intensity: value.action.intensity, speechLeadMs:msg.speechLeadMs })))
               return { ok: false, error: "The movement is still loading." };
           }
           if (value.expression) {
             if (!value.action || value.action.kind === "expression") {
-              stopActivity();
+              stopActivity({keepReaction:a.reactionPlayer?.settle()});
               a.setPose("idle", false);
             }
             const expression=value.expression.id, expressionTime=window.WAIFU_REACTIONS.facialDuration(expression,value.expression.duration);
@@ -588,11 +643,14 @@ export default function World({
               intensity:value.expression.intensity,explicit}).catch(()=>{});
           }
           controller.current.recordTrigger(value.action?.id || value.expression?.id);
-          if(explicit)voicePriorityUntil.current=performance.now()+1000*(value.action?.duration??value.expression?.duration??2.5);
+          if(explicit){
+            const seconds=value.action?.id==="jump" ? window.WAIFU_TOUCH.jumpDuration(character.id,value.action.duration)
+              : value.action?.duration??value.expression?.duration??2.5;
+            voicePriorityUntil.current=performance.now()+1000*seconds;
+          }
         }
         return { ok: true };
     };
-    chatCue.current=applyCue;
     setVoiceHandlers(applyCue,
       (status) => {
         if (status.intentId && status.intentId !== call.current) return;
@@ -608,7 +666,7 @@ export default function World({
           return;
         }
         setVoice(status);
-        if (status.state !== "reconnecting") onVoiceStatus(status.state === "on");
+        if (status.state !== "reconnecting") onVoiceStatus(status.state === "on" && status.serverMetered ? "metered" : status.state === "on");
         if (isAndroid && settings.floating && status.state === "on" && !backgroundVoice.current && !document.hidden) {
           const intentId = call.current;
           Native.backgroundVoice({ enabled: true }).then(() => {
@@ -629,7 +687,6 @@ export default function World({
     ready,
     reactionReady,
     voiceActive,
-    chatOpen,
     character.id,
     settings.memory,
     settings.floating,
@@ -639,7 +696,7 @@ export default function World({
   useEffect(() => {
     if (
       !ready ||
-      settings.behavior !== "playful" || voiceActive || activity || sheet || hoursOpen || chatOpen
+      settings.behavior !== "playful" || voiceActive || activity || sheet || hoursOpen
     ) return;
     const next = () => {
       timer = setTimeout(() => {
@@ -648,40 +705,17 @@ export default function World({
           return;
         }
         const n = Math.random();
-        perform(n < .65 ? "walk" : n < .8 ? "dance" : n < .93 ? "garden" : "relax");
+        const pick = character.id === "demon_queen"
+          ? (n < .72 ? "walk" : n < .90 ? "garden" : "relax")
+          : (n < .65 ? "walk" : n < .8 ? "dance" : n < .93 ? "garden" : "relax");
+        perform(pick);
       }, 7000);
     };
     let timer;
     next();
     return () => clearTimeout(timer);
-  }, [ready, settings.behavior, voiceActive, activity, sheet, hoursOpen, chatOpen]);
+  }, [ready, settings.behavior, voiceActive, activity, sheet, hoursOpen]);
 
-  useEffect(()=>{
-    chatGeneration.current++;
-    setChatMessages([]);setChatDraft("");setChatError("");setChatOpen(false);setChatBusy(false);
-    return ()=>{chatGeneration.current++;};
-  },[character.id]);
-  useEffect(()=>{if(chatOpen)chatEnd.current?.scrollIntoView({block:"nearest"});},[chatMessages,chatOpen]);
-  async function sendChat(event) {
-    event.preventDefault();
-    const message=chatDraft.trim();
-    if(!message||chatBusy||voiceActive)return;
-    const generation=chatGeneration.current;
-    const history=chatMessages.slice(-8);
-    setChatBusy(true);setChatError("");setChatDraft("");
-    setChatMessages([...history,{role:"user",text:message}]);
-    try {
-      const response=await api("buddy-text",{character:character.id,message,history:history.map(turn=>({...turn,text:turn.text.slice(0,650)})),memoryEnabled:settings.memory,remindersEnabled:isAndroid&&settings.reminders?.enabled===true,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone});
-      if(chatGeneration.current!==generation)return;
-      setChatMessages(previous=>[...previous,{role:"assistant",text:response.reply}]);
-      if(!call.current&&(response.action||response.expression))await chatCue.current?.({character:character.id,action:response.action||undefined,expression:response.expression||undefined,provenance:response.action?"explicit":"contextual"});
-      if(response.reminder&&chatGeneration.current===generation){
-        const result=await scheduleConversationReminder(character.id,response.reminder,crypto.randomUUID());
-        if(chatGeneration.current===generation)setChatMessages(previous=>[...previous,{role:"assistant",text:result.scheduled?`Reminder scheduled for ${new Date(result.dueAt).toLocaleString()}.`:result.error||"The reminder couldn't be scheduled."}]);
-      }
-    }catch(error){if(chatGeneration.current===generation){setChatMessages(history);setChatDraft(message);setChatError(error.message);}}
-    finally{if(chatGeneration.current===generation)setChatBusy(false);}
-  }
   async function toggleVoice() {
     if (voiceActive || call.current) {
       voiceCommand("stop", character.id, call.current);
@@ -769,12 +803,7 @@ export default function World({
             </button>
           ))}
         </div>
-        {chatOpen && !voiceActive ? <section className="room-chat" aria-label="Text conversation">
-          <div className="chat-title"><strong>Chat with {character.name}</strong><button className="icon" aria-label="Close chat" onClick={()=>setChatOpen(false)}><X/></button></div>
-          <div className="chat-messages" aria-live="polite">{!chatMessages.length&&<p className="small">{character.greeting} Your plan includes 30 text messages per day.</p>}{chatMessages.map((item,index)=><p key={index} className={`chat-message ${item.role}`}>{item.text}</p>)}{chatBusy&&<p className="small">{character.name} is thinking…</p>}<div ref={chatEnd}/></div>
-          {chatError&&<p role="alert" className="small">{chatError}</p>}
-          <form className="chat-input" onSubmit={sendChat}><input aria-label="Message" placeholder="Write a message…" maxLength={800} value={chatDraft} onChange={event=>setChatDraft(event.target.value)}/><button className="icon" type="submit" disabled={chatBusy||!chatDraft.trim()} aria-label="Send message"><PaperPlaneRight/></button></form>
-        </section> : voiceActive ? (
+        {voiceActive ? (
           <div className="voice-panel">
             <span className="audio-bars">
               <i />
@@ -806,7 +835,6 @@ export default function World({
               <Microphone />
               <span>Talk</span>
             </button>
-            {access.active&&<button className="outline compact chat-open" onClick={()=>{stopActivity();setChatOpen(true);}} disabled={!ready}><ChatCircle/> Chat</button>}
             <button
               className="outline compact"
               onClick={() => setSheet(true)}
@@ -834,7 +862,11 @@ export default function World({
             <h2>Spend a little time</h2>
             <div className="activity-grid">
               {[["walk", Footprints],["dance", MusicNotes],["garden", Plant],["relax", Coffee]].map(([id, Icon]) => (
-                <button key={id} onClick={() => perform(id)}>
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => perform(id)}
+                >
                   <Icon size={26} weight="duotone" aria-hidden="true"/>
                   <span>{id[0].toUpperCase() + id.slice(1)}</span>
                 </button>
@@ -853,7 +885,7 @@ export default function World({
                 </button>}
               </div>
             </>}
-            <p>You can also ask her during voice chat.</p>
+            <p>You can also ask her during a voice call.</p>
             {activity && <button className="outline" onClick={() => {stopActivity();setSheet(false);}}>Stop activity</button>}
           </section>
         </div>

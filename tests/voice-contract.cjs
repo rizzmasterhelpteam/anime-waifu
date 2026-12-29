@@ -9,7 +9,7 @@ async function endpointChecks(){
  let handler,providerConfig,authStatus=200,anonymous=false,quotaOK=true,key='server-test-key',calls=0,providerStatus;
  const logs=[];
  let memory = [];
- const source=read('supabase/functions/companion-voice/index.ts').replace(/^import .*;\r?\n/gm,'');
+ const source=read('supabase/functions/_shared/voice-session.ts').replace(/^import .*;\r?\n/gm,'').replace(/^export /gm,'') + '\nDeno.serve(req => voiceSession(req));';
  const journalSrc=read('supabase/functions/_shared/character-journal.ts').replace(/^export /gm,'');
  const journalCtx={};vm.runInNewContext(transformSync(journalSrc,{loader:'ts',target:'es2022'}).code,journalCtx);
  const context={Response,Request,Headers,AbortSignal,TextDecoder,TextEncoder,Uint8Array,URL,crypto:require('node:crypto').webcrypto,Date,JSON,buildJournalVoiceBlock:journalCtx.buildJournalVoiceBlock,Modality:{AUDIO:'AUDIO'},
@@ -75,15 +75,15 @@ async function endpointChecks(){
   assert.equal(config.responseModalities[0],'AUDIO');assert(!config.thinkingConfig);assert(!config.outputAudioTranscription);assert(!config.inputAudioTranscription);
   assert.equal(config.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName,character==='gothic_red'?'Leda':'Sulafat');
   assert.equal(result.character,character);
-  assert.equal(config.systemInstruction.includes('puny mortal'),character==='demon_queen');
+  assert.equal(config.systemInstruction.toLowerCase().includes('puny mortal'),character==='demon_queen');
   assert.equal(config.systemInstruction.includes('"Big Brother"'),character==='gothic_red');
-  assert.match(config.systemInstruction,/volunteer something you were doing/);
-  assert.match(config.systemInstruction,/asked for a story, tell a complete scene/);
+  assert.match(config.systemInstruction,/Do not turn every reply into an interview/);
+  assert.match(config.systemInstruction,/a concrete detail, a complication, a turn and an ending/);
   assert.doesNotMatch(config.systemInstruction,/one or two per turn/);
-  for (const [owner, detail] of Object.entries({seraphina:'balcony garden',gothic_red:'sketchbook full of sleeve designs',demon_queen:'moonlit conservatory'})) {
+  for (const [owner, detail] of Object.entries({seraphina:'grandmother Fumiko',gothic_red:'junior costume designer',demon_queen:'study ancient writing'})) {
    assert.equal(config.systemInstruction.includes(detail),owner===character);
   }
-  if (character === 'gothic_red') assert.match(config.systemInstruction,/completely platonic and sibling-like/);
+  if (character === 'gothic_red') assert.match(config.systemInstruction,/Strictly platonic, sibling-like, never flirt/);
   assert.equal((await request({character,motionVersion:1,resumptionHandle:'previous-conversation'})).status,200);
   const motionConfig=providerConfig.liveConnectConstraints.config;
   assert(motionConfig.inputAudioTranscription);
@@ -350,7 +350,7 @@ async function audioAndCallChecks(){
  assert.deepEqual(socket.sent[0].setup.inputAudioTranscription,{});
  const receive=async body=>{socket.onmessage({data:JSON.stringify(body)});await new Promise(r=>setImmediate(r));};
  await receive({setupComplete:{}});assert.equal(command('status').state,'on');
- assert.match(socket.sent[1].clientContent.turns[0].parts[0].text,/puny mortal/);
+ assert.match(socket.sent[1].clientContent.turns[0].parts[0].text,/No preamble or tool/);
  assert.equal(socket.sent[1].clientContent.turnComplete,true);
  // 1) Greeting skips the journal story -> must NOT mark heard even after playback
  await receive({serverContent:{outputTranscription:{text:'Speak, puny mortal. What is your business?'},modelTurn:{parts:[{inlineData:{mimeType:'audio/pcm;rate=24000',data:codec.encodePCM(new Float32Array(480))}}]}}});
@@ -577,6 +577,57 @@ async function audioAndCallChecks(){
  await new Promise(r=>setImmediate(r));
  assert.equal(markHeardCalls.length,0,'Dropped call before live playback must not mark journal heard');
  voiceListener({type:'WAIFU_OFFSCREEN_VOICE',action:'stop',intentId:'call-drop-test',character:'seraphina'},{id:'test'},()=>{});
+ // Android's opt-in route keeps credentials in a frame, never in a URL.
+ permission='granted';
+ const runtime=context.chrome.runtime;
+ runtime.id='android-assistant';
+ const previous=runtime.sendMessage;
+ runtime.sendMessage=async msg=>msg.type==='CLOUD_VOICE_TOKEN'&&!msg.geminiFallback
+   ? {ok:true,model:'fish-audio/realtime-1-mini',fishAuth:{authorization:'Bearer example',options:{androidVersionCode:3}}}
+   : previous(msg);
+ const mobile=action=>{let out;voiceListener({type:'WAIFU_OFFSCREEN_VOICE',intentId:'new-app',action,character:'seraphina'},{id:runtime.id},v=>out=v);return out;};
+ mobile('start');
+ await new Promise(r=>setImmediate(r));
+ assert.equal(socket.url,'wss://anime-waifu-production.up.railway.app/voice');
+ socket.onopen();
+ assert.equal(socket.sent[0].authorization,'Bearer example');
+ const proof='11111111-2222-4333-8444-555555555555';
+ await receive({setupComplete:{},fishProof:proof});
+ assert.equal(mobile('status').serverMetered,true);
+ assert.equal(socket.sent[1].clientContent.turnComplete,true);
+ socket.onclose({code:4010});
+ await new Promise(r=>setImmediate(r));
+ runTimer(delay=>delay===1000);
+ await new Promise(r=>setImmediate(r));
+ assert.equal(tokenRequests.at(-1).geminiFallback,true);
+ assert(socket.url.includes('Constrained?access_token=temporary'));
+ socket.onopen();
+ await receive({setupComplete:{}});
+ assert.equal(mobile('status').serverMetered,false);
+ assert.equal(socket.sent.length,1,'Fallback must not repeat the greeting');
+ mobile('stop');
+ mobile('start');
+ await new Promise(r=>setImmediate(r));
+ assert(socket.url.endsWith('.railway.app/voice'));
+ socket.onopen();
+ assert.equal(socket.sent[0].previousProof,proof);
+ await receive({setupComplete:{},fishProof:proof});
+ await receive({fishClose:4012});
+ socket.onclose({code:1005});
+ await new Promise(r=>setImmediate(r));
+ runTimer(delay=>delay===1000);
+ await new Promise(r=>setImmediate(r));
+ assert(socket.url.endsWith('.railway.app/voice'));
+ socket.onopen();
+ assert.equal(socket.sent[0].previousProof,proof);
+ await receive({setupComplete:{}});
+ assert.equal(socket.sent.length,1,'Relay renewal must not repeat the greeting');
+ await receive({fishClose:4002});
+ socket.onclose({code:1005});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(mobile('status').code,'VOICE_LIMIT');
+ mobile('stop');
+
 }
 
 (async()=>{await endpointChecks();await backgroundVoiceChecks();await voiceAuthRefreshChecks();await audioAndCallChecks();console.log('Voice checks passed: background start/stop, permission recovery, auth refresh, model lock, auth/quota rejection, PCM playback, interruption and microphone cleanup.');})().catch(e=>{console.error(e);process.exitCode=1;});
