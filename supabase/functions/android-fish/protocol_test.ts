@@ -182,10 +182,14 @@ Deno.test("Fish holding audio is skipped only on the tool segment, preserving th
   b.fromApp({toolResponse:{functionResponses:[{id:"t",name,response:{queued:true}}]}});
   assert.equal(sent.at(-1).type,"response.create");
   // A standalone holding segment can also follow response.create.
+  b.fromProvider({type:"response.output_audio.delta",delta:"silence"});
+  b.fromProvider({type:"response.done",response:{status:"completed"}});
+  b.fromProvider({type:"response.output_audio.delta",delta:"silence"});
+  const beforeHold = received.length;
   b.fromProvider({type:"response.output_audio_transcript.delta",delta:"Give me just a sec. "});
   b.fromProvider({type:"response.output_audio.delta",delta:"filler"});
   b.fromProvider({type:"response.done",response:{status:"completed"}});
-  assert.equal(received.length,1);
+  assert.equal(received.length,beforeHold);
   b.fromProvider({type:"response.output_audio_transcript.delta",delta:"Gladly."});
   b.fromProvider({type:"response.output_audio.delta",delta:"reply"});
   b.fromProvider({type:"response.done",response:{status:"completed"}});

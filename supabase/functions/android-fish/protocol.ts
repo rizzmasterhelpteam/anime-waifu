@@ -56,7 +56,9 @@ export function bridge(
   const content = (serverContent: object) => app({ serverContent });
   let opening = true;
   let called = false;
-  let continuing = false;
+  // One user turn can span several provider responses, including a silent
+  // audio prefix and an extra completion between the tool and the reply.
+  let toolTurn = false;
   let spoke = false;
   // The provider may announce a tool just before or just after the audio
   // transcript. Buffer only an exact potential holding phrase, never normal audio.
@@ -85,7 +87,6 @@ export function bridge(
     // tool turn. Starting another response then can break or repeat speech.
     if (!continueWhenReady || pending.size) return;
     continueWhenReady = false;
-    continuing = true;
     provider({ type: "response.create" });
   }
   return {
@@ -133,13 +134,13 @@ export function bridge(
       switch (event.type) {
         case "input_audio_buffer.speech_started":
           opening = false;
-          continuing = false;
+          toolTurn = false;
           return app({ voiceActivity: { type: "ACTIVITY_START" } });
         case "input_audio_buffer.speech_stopped":
           return app({ voiceActivity: { type: "ACTIVITY_END" } });
         case "response.output_audio.delta":
           if (candidate) {
-            if (!called) {
+            if (!toolTurn) {
               queued.push(event.delta);
               bytes += event.delta.length;
               // Bound uncertain audio to about two seconds of 24 kHz base64 PCM.
@@ -149,9 +150,9 @@ export function bridge(
           }
           return audio(event.delta);
         case "response.output_audio_transcript.delta": {
-          releaseCandidate(called || continuing);
+          releaseCandidate(toolTurn);
           const line = String(event.delta ?? "");
-          if (!spoke && (holdingLine.test(line.trim()) || shortWait.test(line.trim()))) {
+          if ((toolTurn || !spoke) && (holdingLine.test(line.trim()) || shortWait.test(line.trim()))) {
             candidate = line;
             return;
           }
@@ -173,6 +174,7 @@ export function bridge(
             delete args.summary;
           }
           if (name !== "perform_companion_cue") onlyCues = false;
+          toolTurn = true;
           called = true;
           pending.set(id, name);
           app({
@@ -190,19 +192,18 @@ export function bridge(
           if (event.response?.status === "failed") {
             throw Error("Voice reply failed");
           }
-          const standaloneHold = continuing && Boolean(candidate) && !spoke && !called;
-          releaseCandidate(called || continuing || event.response?.status === "cancelled");
+          const standaloneHold = toolTurn && Boolean(candidate) && !called;
+          releaseCandidate(toolTurn || event.response?.status === "cancelled");
           if (event.response?.status === "cancelled") {
             app({ toolCallCancellation: { ids: [...pending.keys()] } });
             pending.clear();
-            continuing = false;
+            toolTurn = false;
             continueWhenReady = false;
             content({ interrupted: true, turnComplete: true });
           } else if (called && !(onlyCues && spoke)) {
             continueWhenReady = true;
             continueReply();
           } else if (!standaloneHold && (spoke || event.response?.output?.length !== 0)) {
-            continuing = false;
             content({ turnComplete: true });
           }
           called = false;
