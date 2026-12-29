@@ -848,6 +848,7 @@
         this.deferBlink();
         if (next && this.canWalk()) this.walkAmount = Math.max(this.walkAmount, .13);
       }
+      if (!next) this.dragTravel = 0;
       this.walkTarget = next;
       this.targetWalkSpeed = active ? Math.max(0, speedPx) : 0;
       if (active && dirX > 0.5) {
@@ -857,7 +858,20 @@
       }
     }
 
+    dragStep(dx, dy, speed) {
+      if (!this.dragging || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
+      if (Math.hypot(dx,dy)<.1) return;
+      // Track net travel, not the sign of the last pointer sample. Small
+      // reversals cancel each other out, including during a vertical drag.
+      const threshold = clamp(this.displayHeight * .025, 4, 10);
+      const travel = (this.dragTravel || 0) + dx;
+      const turn = Math.abs(travel) >= threshold ? Math.sign(travel) : 0;
+      this.dragTravel = turn ? 0 : travel;
+      this.setWalking(true, turn, speed);
+    }
+
     setDragging(active) {
+      this.dragTravel = 0;
       this.dragging = active;
       if (active) {
         this.dragDepth = 0;
@@ -1355,7 +1369,7 @@
           frame.key.startsWith("walk_") ? "walk" :
           frame.key === "idle_blink" ? "idle" : frame.key;
         this.beginPoseChange(group, now, frame.motionIndex===0 ||
-          (frame.frame?.id==="staff_slam" && frame.motionIndex===16));
+          (frame.motionCount===17 && frame.motionIndex===16));
       }
       const opaqueReaction=this.stableMotion&&frame.reaction;
       if(!opaqueReaction)ctx.clearRect(0, 0, w, h);

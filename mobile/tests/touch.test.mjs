@@ -170,3 +170,32 @@ test("a late first swipe frame allows release, while continued movement commits 
  const g=fixture();g.down();g.t.advance(156);g.move(48,102);g.t.advance(50);g.move(30,102);g.up(30,102);
  assert.deepEqual(g.kinds(),["drag_start","release"]);
 });
+
+test("vertical drags ignore lateral jitter but sustained travel turns the walk",()=>{
+  const actor=Object.create(scope.WaifuMeshAnimator.prototype);
+  Object.assign(actor,{dragging:true,displayHeight:240,walkDir:-1,walkAmount:0,walkTarget:0,nextBlinkAt:0,canWalk:()=>true});
+  for(let i=0;i<60;i++){
+    actor.dragStep(i%2?-1:1,4,70);
+    assert.equal(actor.walkDir,-1);
+    assert.equal(actor.walkTarget,1);
+  }
+  actor.dragStep(2,0,60);
+  actor.dragStep(2,0,60);
+  assert.equal(actor.walkDir,-1);
+  actor.dragStep(2,0,60);
+  assert.equal(actor.walkDir,1);
+  actor.dragStep(-5,0,60);
+  assert.equal(actor.walkDir,1);
+  actor.dragStep(-1,0,60);
+  assert.equal(actor.walkDir,-1);
+  actor.dragStep(5,0,60);
+  actor.setWalking(false);
+  actor.dragStep(1,0,60);
+  assert.equal(actor.walkDir,-1);
+  actor.setDragging(false);
+  actor.setWalking(false);
+  actor.dragStep(50,0,60);
+  assert.equal(actor.walkTarget,0);
+  actor.setWalking(true,1,55);
+  assert.equal(actor.walkDir,1);
+});

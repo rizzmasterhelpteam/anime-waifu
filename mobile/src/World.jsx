@@ -264,8 +264,9 @@ export default function World({
         if(!dragOrigin.current)return;
         const previous=position.current;
         const next=moveActor(dragOrigin.current.x+event.dx,dragOrigin.current.y+event.dy);
-        const distance=Math.hypot(next.x-previous.x,next.y-previous.y);
-        a.setWalking(distance>.35,Math.sign(next.x-previous.x)||Math.sign(event.dx)||1,Math.min(160,Math.max(24,event.speed||40)));
+        const dx=next.x-previous.x,dy=next.y-previous.y;
+        if(Math.hypot(dx,dy)<.1)return;
+        a.dragStep(dx,dy,Math.min(160,Math.max(24,event.speed||40)));
         clearTimeout(dragPause.current);dragPause.current=setTimeout(()=>a.setWalking(false),125);
         return;
       }

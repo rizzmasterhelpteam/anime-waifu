@@ -101,6 +101,7 @@ window.floatingDrag=(active,released=false)=>{
 };
 window.floatingSwipe=direction=>touchAction('swipe',{direction});
 window.floatingAccessibilityTap=()=>touchAction('tap');
+window.floatingDragStep=(dx,dy,speed)=>actor.dragStep(dx,dy,speed);
 window.floatingWalk=(moving,direction,speed)=>{if(moving&&actor.behavior?.id==='dance')cancelFloatingDance();actor.setWalking(moving,direction,speed);};
 window.floatingMouth=(openness,face,source)=>{
   if(source && source!==character)return;
@@ -144,12 +145,12 @@ window.floatingReaction=async(command,duration,intensity,explicit=false,speechLe
     if(!['nod','head_shake','tilt','lean_in','chuckle','regal_lift','wing_flare','fold_arms','turn_away','look_back','point','victory','present','heart_pose','bow','stretch','ignore','jump','staff_slam','refuse_dance'].includes(id))return;
     if(['regal_lift','wing_flare','staff_slam','refuse_dance'].includes(id)&&character!=='demon_queen')return;
     const strip=id==='staff_slam'||id==='refuse_dance';
-    cancelFloatingDance();cancelFloatingMotion(strip && speechLeadMs!=null);
+    cancelFloatingDance();cancelFloatingMotion(strip && !!reactions.active);
     const generation=motionRevision;
     if(strip){
       await reactionAssets;
       if(generation!==motionRevision||dragging||actor.destroyed)return;
-      if(reactions.motionMeta?.clips[id]&&reactions.play(id,{duration,intensity,restart:speechLeadMs==null,speechLeadMs,provenance:explicit?'explicit':'contextual'})){
+      if(reactions.motionMeta?.clips[id]&&reactions.play(id,{duration,intensity,speechLeadMs,provenance:explicit?'explicit':'contextual'})){
         actor.setConversationMode(true);actor.start();return;
       }
       if(id==='refuse_dance'){reactions.play('upset',{duration,intensity,speechLeadMs});return;}
@@ -172,7 +173,7 @@ window.floatingReaction=async(command,duration,intensity,explicit=false,speechLe
   if(!WAIFU_REACTIONS.ids.includes(command))return;
   cancelFloatingDance();
   if(actor.voiceAction||actor.behavior?.id==='staffStamp'||voiceJump)cancelFloatingMotion();
-  if(reactions.play(command,{duration,intensity,restart:explicit && speechLeadMs==null,speechLeadMs,provenance:explicit?'explicit':'contextual'})) {
+  if(reactions.play(command,{duration,intensity,speechLeadMs,provenance:explicit?'explicit':'contextual'})) {
     actor.setConversationMode(true);actor.start();
   }
 };

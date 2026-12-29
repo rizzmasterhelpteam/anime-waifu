@@ -638,3 +638,58 @@ test("all 27 voice reactions reach the speech beat at 60 and 30 fps with a 250 m
     }
   }
 });
+
+test("rapid cues drain the visible gesture once and only play the latest destination",()=>{
+  for(const character of characters)for(const fps of [24,30,60])for(const spoken of [false,true]){
+    const p=withClips(character),step=1000/fps;
+    p.play("shy",{duration:3},0);
+    for(let i=0;i<fps;i++)p.resolve(i*step);
+    let previous=p.active.motionIndex;
+    assert.equal(previous,12);
+    const cue=spoken?{speechLeadMs:400,provenance:"contextual"}:{};
+    p.play("laugh",cue,1000);
+    const deadline=p.active.end;
+    let started=false;
+    for(let i=1;i<=Math.ceil(.6*fps);i++){
+      const now=1000+i*step;
+      if(i<=3){
+        p.play(i===3?"thinking":"upset",cue,now);
+        assert.equal(p.active.end,deadline);
+      }
+      const f=p.resolve(now);
+      assert.ok(f && Number.isFinite(f.roll) && Number.isFinite(f.lift));
+      if(f.frame.id==="thinking"){
+        assert.equal(previous,0);
+        assert.equal(f.motionIndex,0);
+        if(spoken)assert.ok(Math.abs(p.active.speechLeadMs-Math.max(0,400-(now-(1000+3*step))))<.01);
+        started=true;
+        break;
+      }
+      assert.equal(f.frame.id,"shy");
+      assert.ok(previous>=f.motionIndex && previous-f.motionIndex<=(spoken?2:1));
+      previous=f.motionIndex;
+    }
+    assert.ok(started,character+" at "+fps+" fps, spoken="+spoken);
+  }
+});
+
+test("unseen cues can be replaced while repeated cues keep the original entrance timing",()=>{
+  for(const character of characters){
+    const p=withClips(character);
+    p.play(character==="demon_queen"?"staff_slam":"surprised",{},0);
+    p.play("shy",{speechLeadMs:250},5);
+    assert.equal(p.resolve(5).frame.id,"shy");
+    for(let t=21;t<145;t+=16)p.resolve(t);
+    const before=p.active.motionIndex;
+    p.play("shy",{speechLeadMs:500},145);
+    assert.equal(p.active.speechLeadMs,250);
+    assert.ok(p.resolve(165).motionIndex>before);
+    p.settle(170);
+    const deadline=p.active.end;
+    for(let t=180;t<500;t+=16){
+      if(p.active){p.settle(t);assert.ok(p.active.end<=deadline);}
+      p.resolve(t);
+    }
+    assert.equal(p.active,null);
+  }
+});

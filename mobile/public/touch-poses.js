@@ -35,7 +35,7 @@
     play(id,opts={},now=performance.now()){
       if(!this.bitmap||this.destroyed||!ids.includes(id)||id==="drag"||id==="release")return false;
       const duration=clamp(Number(opts.duration)||durationFor(this.character,id),this.motionMeta?1.45:.8,6)*1000;
-      if(this.active?.motion&&!opts.restart){
+      if(this.active?.motion&&this.active.motionAt!==-Infinity&&!opts.restart){
         this.active.held=false;
         this.queueRecovery(id,opts,duration/1000,now);
         return true;
@@ -96,7 +96,7 @@
       if(this.pending?.opts.held)this.pending.opts.held=false;
       if(this.active?.held){
         this.active.held=false;
-        if(this.active.motion){this.active.forceRecovery=true;this.active.end=now+Math.max(180,(this.active.motionIndex||0)*1000/24);}
+        if(this.active.motion)this.beginReturn(this.active,now,1000/24);
         else{this.active.end=now+420;this.active.duration=Math.max(700,now-this.active.start+420);}
       }
     }

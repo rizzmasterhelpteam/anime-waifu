@@ -83,6 +83,16 @@ try{
     for(let i=0;i<100;i++){if(await js('typeof actor!=="undefined"&&!!actor.sprites.get("idle")&&!!window.floatingReaction').catch(()=>false))break;await sleep(100);}
     const tested=await js(`(async()=>{
       if(typeof actor==='undefined'||!actor.sprites.get('idle'))throw Error('Floating actor unavailable');
+      window.floatingDrag(true);
+      window.floatingDragStep(-12,0,95);
+      for(let i=0;i<20;i++){
+        window.floatingDragStep(i%2?-1:1,4,80);
+        if(actor.walkDir!==-1 || !actor.walkTarget)throw Error('Floating walk flipped during vertical drag');
+      }
+      window.floatingDragStep(12,0,95);
+      if(actor.walkDir!==1)throw Error('Floating walk missed an intentional turn');
+      window.floatingDrag(false);
+      if(actor.walkTarget || actor.dragging)throw Error('Floating walk failed to settle');
       await window.floatingReaction('expression:wink',.68,1,true);if(actor.apiExpression!=='wink')throw Error('No floating wink');
       await window.floatingReaction(${JSON.stringify(character==='demon_queen'?'motion:staff_slam':'motion:jump')},1.8,1,true);
       if(${JSON.stringify(character)}==='demon_queen'?actor.reactionPlayer?.active?.id!=='staff_slam':actor.touchPlayer?.active?.id!=='double_tap')throw Error('Wrong floating movement');

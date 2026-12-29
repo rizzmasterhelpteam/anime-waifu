@@ -75,6 +75,7 @@ public class FloatingCharacterService extends Service {
     private int walkTarget;
     private long nextWalk;
     private long lastDragFrame;
+    private int lastWalkX,lastWalkY;
     private final Handler motionHandler = new Handler(Looper.getMainLooper());
     private final Runnable finishDragStep = () -> animateWalk(false,0,0);
     private final Runnable delayedDrag = () -> {if(pointerDown&&pointerMoved)commitDrag();};
@@ -298,6 +299,8 @@ public class FloatingCharacterService extends Service {
         if(!pointerDown||dragCommitted)return;
         motionHandler.removeCallbacks(delayedDrag);
         dragCommitted=true;
+        lastWalkX=gestureStartX;
+        lastWalkY=gestureStartY;
         removeBubble();
         if(menuOpen)setMenuVisible(false);
         if(web!=null)web.evaluateJavascript("window.floatingDrag?.(true)",null);
@@ -347,9 +350,16 @@ public class FloatingCharacterService extends Service {
         long now=SystemClock.uptimeMillis();
         if(now-lastDragFrame>=32||lastDragFrame==0){
             float density=getResources().getDisplayMetrics().density;
-            int stepX=params.x-oldX,stepY=params.y-oldY;
-            if(stepX!=0||stepY!=0)animateWalk(true,stepX==0?(dx<0?-1:1):Integer.signum(stepX),Math.max(25,Math.min(130,(int)(Math.hypot(stepX,stepY)*30/density))));
-            motionHandler.removeCallbacks(finishDragStep);motionHandler.postDelayed(finishDragStep,140);lastDragFrame=now;
+            // The window moves on every event. Sample the entire distance
+            // since the last WebView update, including skipped pointer events.
+            float stepX=(params.x-lastWalkX)/density,stepY=(params.y-lastWalkY)/density;
+            if(stepX==0 && stepY==0)return;
+            long elapsed=lastDragFrame==0?32:Math.min(140,now-lastDragFrame);
+            int speed=Math.max(25,Math.min(130,Math.round((float)Math.hypot(stepX,stepY)*1000/elapsed)));
+            if(web!=null)web.evaluateJavascript("window.floatingDragStep?.("+stepX+","+stepY+","+speed+")",null);
+            lastWalkX=params.x;lastWalkY=params.y;lastDragFrame=now;
+            motionHandler.removeCallbacks(finishDragStep);
+            motionHandler.postDelayed(finishDragStep,140);
         }
     }
 

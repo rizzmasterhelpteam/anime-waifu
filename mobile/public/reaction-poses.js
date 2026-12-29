@@ -540,34 +540,42 @@
         return !!clip;
       });
     }
+    beginReturn(a,now,stepMs){
+      // Keep the visible position and the earliest finish. Repeated direction
+      // changes must not keep extending the outgoing strip or replay its peak.
+      const index=a.motionIndex||0;
+      const distance=a.motion.forward?a.motion.count-1-index:index;
+      const duration=Math.max(34,distance*stepMs);
+      if(!a.returning || now+duration<a.end){
+        a.returning={start:now,index,duration,roll:a.lastRoll||0,lift:a.lastLift||0};
+        a.end=now+duration;
+      }
+      a.forceRecovery=true;
+      a.listening=false;
+    }
     queueRecovery(id,opts,seconds,now){
       const a=this.active;
-      // A complete opaque return is more important than jumping to a new pose
-      // before the existing movement has finished.
-      let recovery=a.motion?Math.max(220,(a.motion.forward?16-(a.motionIndex||0):(a.motionIndex||0))*MOTION_FRAME_MS):Math.min(300,a.end-now);
-      if (opts.speechLeadMs != null) {
-        // An attentive pose must yield before the new reply begins, even
-        // when the previous turn is still holding its expression.
-        // The speech tick must not replace the scheduled recovery with a
-        // second, full-length listening exit when the first syllable lands.
+      const spoken=opts.speechLeadMs!=null;
+      if(a.motion){
+        if(!a.forceRecovery || (spoken && !a.fastReturn)){
+          this.beginReturn(a,now,spoken?17:30);
+          a.fastReturn=spoken;
+        }
+      }else if(!this.pending){
         a.listening=false;
-        // Up to twelve drawings have to unwind. A 35 ms reset skips
-        // almost the whole sequence and flashes the idle face mid-sentence.
-        const steps=a.motion ? (a.motion.forward ? a.motion.count-1-a.motionIndex : a.motionIndex) : 9;
-        recovery=Math.min(recovery,Math.max(34,steps*17));
-        opts = {...opts, speechLeadMs:Math.max(0,opts.speechLeadMs-recovery)};
+        a.recovery=Math.max(0,Math.min(spoken?155:300,a.end-now));
+        a.end=now+a.recovery;
       }
-      a.end=now+recovery;a.recovery=recovery;a.forceRecovery=!!a.motion;
-      if (a.motion && opts.speechLeadMs != null && !a.motion.forward)
-        a.returning={start:now,index:a.motionIndex||0,duration:recovery};
-      this.pending={id,opts:{...opts,duration:seconds,restart:true},end:a.end+seconds*1000};
+      // Replace only the destination. Measure the real wait at handoff so a
+      // slow display or a replacement cue cannot shift the next speech beat.
+      this.pending={id,opts:{...opts,duration:seconds,restart:true},queuedAt:now,end:Math.max(now,a.end)+seconds*1000};
       if(this.motionMeta?.clips?.[id])this.loadMotion(id).catch(()=>{});
     }
     finish(now,options){
       const old=this.active,next=this.pending;this.active=null;this.pending=null;
       if(next&&(old?.motion||now<next.end)){
         if(next.opts.speechLeadMs!=null)
-          next.opts.speechLeadMs=Math.max(0,next.opts.speechLeadMs-Math.max(0,now-old.end));
+          next.opts.speechLeadMs=Math.max(0,next.opts.speechLeadMs-Math.max(0,now-next.queuedAt));
         this.play(next.id,next.opts,now);
         return this.resolve(now,options);
       }
@@ -616,17 +624,18 @@
           a.end=Math.max(a.end,now+a.returning.duration);
         }
         const r=a.returning, p=clamp((now-r.start)/r.duration,0,1);
-        return r.index*(1-(a.contextual && !a.forceRecovery ? .55*p+.45*smooth(p) : p));
+        const eased=a.forceRecovery ? .72*p+.28*smooth(p) : a.contextual ? .55*p+.45*smooth(p) : p;
+        return r.index*(1-eased);
       }
       return time.elapsed<time.arrive?12*clamp(time.elapsed/time.arrive,0,1):mainTarget;
     }
     motionFrame(a,now,target,{roll=0,lift=0,reduced=false,prefix=this.bank,options={}}={}){
       const max=a.motion.count-1,terminal=a.motion.forward?max:0;
-      const handoff=a.forceRecovery && (a.releasing || this.pending?.opts.speechLeadMs!=null);
+      const handoff=a.forceRecovery && (a.releasing || a.fastReturn);
       const timedEntry=a.speechLeadMs!=null && !a.arrivedAt && !a.forceRecovery && !a.motion.forward;
       const listenEntry=this.character==="demon_queen" && a.id==="listen" && a.speechLeadMs==null && !a.arrivedAt && !a.forceRecovery;
       if(reduced){a.motionIndex=Math.round(target);}
-      else if(now-a.motionAt>=(timedEntry||handoff||listenEntry ? 16 : 24)){
+      else if(now-a.motionAt>=(timedEntry||handoff||listenEntry ? 15 : 24)){
         const next=clamp(Math.round(target),0,max),previous=a.motionIndex;
         // At low frame rates catch up by at most two drawings on voice
         // handoffs. Regular playback still steps through each drawing.
@@ -668,19 +677,22 @@
       if(opts.restart)this.pending=null;
       // Consecutive conversation cues of the same kind extend the pose instead
       // of restarting at idle and flickering during a sentence.
-      if (this.active?.id===id && this.active.end-now>520 && !opts.restart &&
+      if (this.active?.id===id && this.active.end-now>MOTION_ENTRY && !opts.restart &&
           !this.active.returning && !this.active.forceRecovery && !this.active.releasing) {
         this.pending=null;
         this.active.end=Math.max(this.active.end,now+seconds*1000);
         this.active.intensity=intensity;this.active.listening=false;
         if(opts.speechLeadMs!=null){
-          this.active.speechLeadMs=opts.speechLeadMs;
+          // Keep the original timing while the drawing is still entering.
+          if(this.active.arrivedAt!=null)this.active.speechLeadMs=opts.speechLeadMs;
           this.active.explicit=opts.provenance==="explicit";
           this.active.contextual=opts.provenance==="contextual";
         }
         this.active.action=opts.action||this.active.action;return true;
       }
-      if(this.active&&!opts.restart&&!this.active.loadingMotion&&
+      // A burst can replace a cue before the first draw. In particular,
+      // do not play an unseen forward-only sequence just to reach its end.
+      if(this.active&&!opts.restart&&!this.active.loadingMotion&&this.active.motionAt!==-Infinity&&
          (this.active.end>now+100 || this.active.motion)){
         // A new conversational cue can arrive before the previous sentence's
         // reaction has settled. Recover the old drawing first, then begin the
@@ -704,12 +716,7 @@
       a.listening=false;
       a.releasing=true;
       if(a.motion){
-        const index=a.motionIndex||0;
-        const distance=a.motion.forward?a.motion.count-1-index:index;
-        const duration=Math.max(34,distance*21);
-        a.forceRecovery=true;
-        if(!a.motion.forward)a.returning={start:now,index,duration};
-        a.end=now+duration;
+        this.beginReturn(a,now,21);
       }else{
         a.recovery=220;
         a.end=Math.min(a.end,now+a.recovery);
@@ -737,7 +744,7 @@
     listen(now = performance.now()) {
       this.listeningUntil = now + 1250;
       if(this.pending)return;
-      if (this.active && this.active.end > now && !this.active.listening) return;
+      if (this.active && !this.active.listening && (this.active.end > now || this.active.returning)) return;
       if (this.active?.listening && this.active.end > now) {
         if(this.active.releasing || this.active.returning)return;
         // Extend the attentive hold, not the preparation pose.
@@ -776,7 +783,9 @@
         if(a.motion.forward){
           const p=clamp((now-a.start)/a.duration,0,1),beats=[[0,0],[.20,4],[.32,4],[.49,8],[.62,8],[.79,12],[1,16]];
           const j=Math.max(1,beats.findIndex(b=>b[0]>=p)),before=beats[j-1],after=beats[j];
-          const target=a.forceRecovery||now>=a.end?16:before[1]+(after[1]-before[1])*(p-before[0])/(after[0]-before[0]);
+          const r=a.returning;
+          const target=r ? r.index+(16-r.index)*clamp((now-r.start)/r.duration,0,1)
+            : now>=a.end?16:before[1]+(after[1]-before[1])*(p-before[0])/(after[0]-before[0]);
           return this.motionFrame(a,now,reduced?(now>=a.end?16:8):target,{reduced,options:{speaking,reduced}});
         }
         const time=this.motionTime(a,now,reduced),{roll,lift}=reactionMotion(this.character,a,time,reduced);
