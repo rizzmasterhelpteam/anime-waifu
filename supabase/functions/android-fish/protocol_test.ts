@@ -172,7 +172,10 @@ Deno.test("Fish holding audio is skipped only on the tool segment, preserving th
   const b = bridge(session, x=>sent.push(x), x=>received.push(x));
   const name = "perform_companion_cue";
   b.fromProvider({type:"response.function_call_arguments.done",name,call_id:"t",arguments:'{"action":"nod"}'});
-  b.fromProvider({type:"response.output_audio_transcript.delta",delta:"One sec, please. "});
+  for (const delta of ["One sec, please. ","Hang on just a moment. ","Hold on. ","Just give me a second."]) {
+    b.fromProvider({type:"response.output_audio_transcript.delta",delta});
+    b.fromProvider({type:"response.output_audio.delta",delta:"filler"});
+  }
   b.fromProvider({type:"response.output_audio.delta",delta:"filler"});
   b.fromProvider({type:"response.done",response:{status:"completed"}});
   assert.equal(received.length,1);

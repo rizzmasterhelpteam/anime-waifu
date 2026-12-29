@@ -59,6 +59,8 @@ export function bridge(
   let spoke = false;
   // The provider may announce a tool just before or just after the audio
   // transcript. Buffer only an exact potential holding phrase, never normal audio.
+  const holdingLine = /^(?:(?:please|just|okay|sure)[, ]+)?(?:(?:wait|give me|hold on|hang on|bear with me)(?: for)?(?: just)?\s+)?(?:a|one|1)\s+(?:quick |little |brief )?(?:sec(?:ond)?|moment)(?:,?\s+(?:please|here|there|while I check))?[.!…]*$/i;
+  const shortWait = /^(?:please )?(?:hold on|hang on|just a bit|please wait|let me check(?: that)?)(?:,? please)?[.!…]*$/i;
   let candidate = "";
   let queued: string[] = [];
   let bytes = 0;
@@ -146,7 +148,7 @@ export function bridge(
         case "response.output_audio_transcript.delta": {
           releaseCandidate(called);
           const line = String(event.delta ?? "");
-          if (!spoke && /^(?:(?:please|just)\s+)?(?:(?:wait(?: for)?|give me|hold on(?: for)?)\s+)?(?:a|one|1)\s+(?:sec(?:ond)?|moment)(?:,?\s+(?:please|here|there|while I check))?[.!…]*$/i.test(line.trim())) {
+          if (!spoke && (holdingLine.test(line.trim()) || shortWait.test(line.trim()))) {
             candidate = line;
             return;
           }
