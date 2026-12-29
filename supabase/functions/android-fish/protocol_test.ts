@@ -180,5 +180,17 @@ Deno.test("Fish holding audio is skipped only on the tool segment, preserving th
   assert.equal(sent.at(-1).type,"response.create");
   b.fromProvider({type:"response.output_audio_transcript.delta",delta:"One second."});
   b.fromProvider({type:"response.output_audio.delta",delta:"answer"});
-  assert.equal(received.at(-1).serverContent.modelTurn.parts[0].inlineData.data,"answer");
+  b.fromProvider({type:"response.done",response:{status:"completed"}});
+  assert.equal(received.at(-2).serverContent.modelTurn.parts[0].inlineData.data,"answer");
+});
+
+Deno.test("a filler preceding the tool event is also suppressed", () => {
+  const received: any[] = [];
+  const b = bridge(session, ()=>{}, x=>received.push(x));
+  b.fromProvider({type:"response.output_audio_transcript.delta",delta:"One moment here. "});
+  b.fromProvider({type:"response.output_audio.delta",delta:"filler"});
+  b.fromProvider({type:"response.function_call_arguments.done",name:"perform_companion_cue",call_id:"q",arguments:'{"action":"nod"}'});
+  b.fromProvider({type:"response.done",response:{status:"completed"}});
+  assert.equal(received.length,1);
+  assert.ok(received[0].toolCall);
 });

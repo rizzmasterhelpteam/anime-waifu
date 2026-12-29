@@ -57,7 +57,24 @@ export function bridge(
   let opening = true;
   let called = false;
   let spoke = false;
-  let holdingPhrase = false;
+  // The provider may announce a tool just before or just after the audio
+  // transcript. Buffer only an exact potential holding phrase, never normal audio.
+  let candidate = "";
+  let queued: string[] = [];
+  let bytes = 0;
+  function audio(data: string) {
+    if (data) spoke = true;
+    content({modelTurn:{parts:[{inlineData:{data,mimeType:"audio/pcm;rate=24000"}}]}});
+  }
+  function releaseCandidate(drop: boolean) {
+    if (candidate && !drop) {
+      content({outputTranscription:{text:candidate}});
+      queued.forEach(audio);
+    }
+    candidate = "";
+    queued = [];
+    bytes = 0;
+  }
   let onlyCues = true;
   let continueWhenReady = false;
   function continueReply() {
@@ -116,27 +133,25 @@ export function bridge(
         case "input_audio_buffer.speech_stopped":
           return app({ voiceActivity: { type: "ACTIVITY_END" } });
         case "response.output_audio.delta":
-          if (holdingPhrase) return;
-          if (event.delta) spoke = true;
-          return content({
-            modelTurn: {
-              parts: [{
-                inlineData: {
-                  data: event.delta,
-                  mimeType: "audio/pcm;rate=24000",
-                },
-              }],
-            },
-          });
-        case "response.output_audio_transcript.delta":
-          // Fish sometimes adds a complete spoken holding phrase to tool output.
-          // Its sentence transcript precedes its PCM. Only suppress exact, standalone
-          // fillers after an actual tool, never quoted text or ordinary conversation.
-          holdingPhrase = called && !spoke &&
-            /^(?:(?:please|just)\s+)?(?:(?:wait(?: for)?|give me|hold on(?: for)?)\s+)?(?:a|one|1)\s+(?:sec(?:ond)?|moment)(?:,?\s+please)?[.!…]*$/i
-              .test(String(event.delta ?? "").trim());
-          if (holdingPhrase) return;
-          return content({ outputTranscription: { text: event.delta } });
+          if (candidate) {
+            if (!called) {
+              queued.push(event.delta);
+              bytes += event.delta.length;
+              // Bound uncertain audio to about two seconds of 24 kHz base64 PCM.
+              if (bytes >= 128000 || queued.length > 150) releaseCandidate(false);
+            }
+            return;
+          }
+          return audio(event.delta);
+        case "response.output_audio_transcript.delta": {
+          releaseCandidate(called);
+          const line = String(event.delta ?? "");
+          if (!spoke && /^(?:(?:please|just)\s+)?(?:(?:wait(?: for)?|give me|hold on(?: for)?)\s+)?(?:a|one|1)\s+(?:sec(?:ond)?|moment)(?:,?\s+(?:please|here|there|while I check))?[.!…]*$/i.test(line.trim())) {
+            candidate = line;
+            return;
+          }
+          return content({ outputTranscription: { text: line } });
+        }
         case "response.function_call_arguments.done": {
           const { name, call_id: id } = event;
           if (
@@ -170,6 +185,7 @@ export function bridge(
           if (event.response?.status === "failed") {
             throw Error("Voice reply failed");
           }
+          releaseCandidate(called || event.response?.status === "cancelled");
           if (event.response?.status === "cancelled") {
             app({ toolCallCancellation: { ids: [...pending.keys()] } });
             pending.clear();
@@ -183,7 +199,6 @@ export function bridge(
           }
           called = false;
           spoke = false;
-          holdingPhrase = false;
           onlyCues = true;
           break;
         case "error":
