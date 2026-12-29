@@ -56,6 +56,7 @@ export function bridge(
   const content = (serverContent: object) => app({ serverContent });
   let opening = true;
   let called = false;
+  let continuing = false;
   let spoke = false;
   // The provider may announce a tool just before or just after the audio
   // transcript. Buffer only an exact potential holding phrase, never normal audio.
@@ -84,6 +85,7 @@ export function bridge(
     // tool turn. Starting another response then can break or repeat speech.
     if (!continueWhenReady || pending.size) return;
     continueWhenReady = false;
+    continuing = true;
     provider({ type: "response.create" });
   }
   return {
@@ -131,6 +133,7 @@ export function bridge(
       switch (event.type) {
         case "input_audio_buffer.speech_started":
           opening = false;
+          continuing = false;
           return app({ voiceActivity: { type: "ACTIVITY_START" } });
         case "input_audio_buffer.speech_stopped":
           return app({ voiceActivity: { type: "ACTIVITY_END" } });
@@ -146,7 +149,7 @@ export function bridge(
           }
           return audio(event.delta);
         case "response.output_audio_transcript.delta": {
-          releaseCandidate(called);
+          releaseCandidate(called || continuing);
           const line = String(event.delta ?? "");
           if (!spoke && (holdingLine.test(line.trim()) || shortWait.test(line.trim()))) {
             candidate = line;
@@ -187,16 +190,19 @@ export function bridge(
           if (event.response?.status === "failed") {
             throw Error("Voice reply failed");
           }
-          releaseCandidate(called || event.response?.status === "cancelled");
+          const standaloneHold = continuing && Boolean(candidate) && !spoke && !called;
+          releaseCandidate(called || continuing || event.response?.status === "cancelled");
           if (event.response?.status === "cancelled") {
             app({ toolCallCancellation: { ids: [...pending.keys()] } });
             pending.clear();
+            continuing = false;
             continueWhenReady = false;
             content({ interrupted: true, turnComplete: true });
           } else if (called && !(onlyCues && spoke)) {
             continueWhenReady = true;
             continueReply();
-          } else if (spoke || event.response?.output?.length !== 0) {
+          } else if (!standaloneHold && (spoke || event.response?.output?.length !== 0)) {
+            continuing = false;
             content({ turnComplete: true });
           }
           called = false;

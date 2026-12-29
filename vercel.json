@@ -1,0 +1,11 @@
+{
+  "buildCommand": "node website/publish.cjs",
+  "outputDirectory": "dist",
+  "redirects": [
+    {
+      "source": "/website/:path*",
+      "destination": "/:path*",
+      "permanent": false
+    }
+  ]
+}

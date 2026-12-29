@@ -24,3 +24,6 @@ Thumbs.db
 /pipeline/test_cutout.py
 /tests/scratch_*
 /tests/test_render_1real.html
+
+# Public Vercel output
+/dist/
