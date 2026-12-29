@@ -166,3 +166,19 @@ Deno.test("early cue results wait for Fish, and an already voiced cue never repe
     assert.equal(received.some(x=>x.serverContent?.turnComplete),spoke);
   }
 });
+
+Deno.test("Fish holding audio is skipped only on the tool segment, preserving the actual reply", () => {
+  const sent: any[] = [], received: any[] = [];
+  const b = bridge(session, x=>sent.push(x), x=>received.push(x));
+  const name = "perform_companion_cue";
+  b.fromProvider({type:"response.function_call_arguments.done",name,call_id:"t",arguments:'{"action":"nod"}'});
+  b.fromProvider({type:"response.output_audio_transcript.delta",delta:"One sec, please. "});
+  b.fromProvider({type:"response.output_audio.delta",delta:"filler"});
+  b.fromProvider({type:"response.done",response:{status:"completed"}});
+  assert.equal(received.length,1);
+  b.fromApp({toolResponse:{functionResponses:[{id:"t",name,response:{queued:true}}]}});
+  assert.equal(sent.at(-1).type,"response.create");
+  b.fromProvider({type:"response.output_audio_transcript.delta",delta:"One second."});
+  b.fromProvider({type:"response.output_audio.delta",delta:"answer"});
+  assert.equal(received.at(-1).serverContent.modelTurn.parts[0].inlineData.data,"answer");
+});

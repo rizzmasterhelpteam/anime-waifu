@@ -57,6 +57,7 @@ export function bridge(
   let opening = true;
   let called = false;
   let spoke = false;
+  let holdingPhrase = false;
   let onlyCues = true;
   let continueWhenReady = false;
   function continueReply() {
@@ -85,7 +86,7 @@ export function bridge(
             content: [{
               type: "input_text",
               text:
-                "Open this new call immediately in English with one fresh line guided by the current context. No tools or preamble for this first line. Leave space for my reply.",
+                "Open this new call immediately in English with one fresh line guided by the current context. No tools, journal story, job update or preamble for this first line. Focus on the listener. Leave space for my reply.",
             }],
           },
         });
@@ -115,6 +116,7 @@ export function bridge(
         case "input_audio_buffer.speech_stopped":
           return app({ voiceActivity: { type: "ACTIVITY_END" } });
         case "response.output_audio.delta":
+          if (holdingPhrase) return;
           if (event.delta) spoke = true;
           return content({
             modelTurn: {
@@ -127,6 +129,13 @@ export function bridge(
             },
           });
         case "response.output_audio_transcript.delta":
+          // Fish sometimes adds a complete spoken holding phrase to tool output.
+          // Its sentence transcript precedes its PCM. Only suppress exact, standalone
+          // fillers after an actual tool, never quoted text or ordinary conversation.
+          holdingPhrase = called && !spoke &&
+            /^(?:(?:please|just)\s+)?(?:(?:wait(?: for)?|give me|hold on(?: for)?)\s+)?(?:a|one|1)\s+(?:sec(?:ond)?|moment)(?:,?\s+please)?[.!…]*$/i
+              .test(String(event.delta ?? "").trim());
+          if (holdingPhrase) return;
           return content({ outputTranscription: { text: event.delta } });
         case "response.function_call_arguments.done": {
           const { name, call_id: id } = event;
@@ -174,6 +183,7 @@ export function bridge(
           }
           called = false;
           spoke = false;
+          holdingPhrase = false;
           onlyCues = true;
           break;
         case "error":
