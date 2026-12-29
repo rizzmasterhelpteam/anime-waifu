@@ -30,7 +30,7 @@ async function start(overrides={},denied=false) {
       if(url.endsWith('/consume_companion_voice_quota'))return Response.json({allowed:true});
       if(url.endsWith('/buddy_memory')){
         lookup=JSON.parse(options.body);
-        return Response.json(denied?{denied}:{emotion:{mood:'annoyed',intensity:0.7},opening:2,openingId:'x',recent:[{date:new Date(Date.now()-60000).toISOString(),note:"We chose Kyoto for spring"}],recap:[{id:'x',note:'Waltz practice'}]});
+        return Response.json(denied?{denied}:{revision:'never-send-revision',emotion:{mood:'annoyed',intensity:0.7,unresolved:true,reason:'Puzzle spoiler'},opening:2,openingId:'x',recent:[{date:new Date(Date.now()-60000).toISOString(),note:"We chose Kyoto for spring"}],recap:[{id:'x',note:'Waltz practice'}]});
       }
       if(url.endsWith('/buddy_journal_recap')){
         journalLookup=JSON.parse(options.body);
@@ -100,6 +100,11 @@ test('continuity follows memory and client capabilities, reconnects never consum
   const fields=r=>r.config.tools[0].functionDeclarations.find(t=>t.name==='perform_companion_cue').parametersJsonSchema.properties;
   assert.ok(fields(result).mood.enum.includes('neutral'));
   assert.ok(fields(result).summary);
+  assert.ok(fields(result).reason);
+  assert.equal(result.body.unresolved,true);
+  assert.match(result.config.systemInstruction,/Puzzle spoiler/);
+  assert.match(result.config.systemInstruction,/cause reconciliation/);
+  assert.doesNotMatch(result.config.systemInstruction,/never-send-revision/);
   assert.equal(fields(await start()).summary,undefined);
   assert.equal(fields(await start({continuityVersion:1,memoryEnabled:false})).mood,undefined);
   const resumed=await start({journalReconnect:true});

@@ -131,6 +131,8 @@
    }
    const feeling = globalThis.WAIFU_REACTIONS?.speechEmotion(c.outputTranscript || "");
    if (feeling === "concern" && character === "seraphina") return {action:"reassure"};
+   if (c.unresolved && feeling !== "concern")
+     return {expression:character === "demon_queen" ? "mad" : "pout"};
    if (feeling && feeling !== "concern" && feeling !== "smile")
      return {expression:WAIFU_REACTIONS.speechFace(character,{expression:feeling})};
    const contextual = contextualCue(c);
@@ -953,6 +955,7 @@
    const update = data.sessionResumptionUpdate;
    if (update?.resumable && typeof update.newHandle === "string" &&
        update.newHandle.length <= 900 && update.newHandle) s.handle = update.newHandle;
+   if (typeof data.unresolved === "boolean") c.unresolved = data.unresolved;
    if (data.setupComplete && !c.ready) {
      clearTimeout(c.handshakeTimer);
      c.ready = true;
@@ -960,6 +963,7 @@
      s.leaseRetry = false;
      if (c.fish && !s.hasConnected && data.journalOpening?.entryDate) s.pendingJournalOpening = data.journalOpening;
      c.openingMood = data.openingMood ?? s.openingMood;
+     c.unresolved = data.unresolved ?? s.unresolved ?? false;
      if (!s.hasConnected) {
        send(c, {
          clientContent: {
@@ -1037,8 +1041,12 @@
      // Persist alongside an existing gesture without delaying playback or asking for another reply.
      if (!c.fish && tool.name === "perform_companion_cue" && (tool.args?.mood || tool.args?.summary) && !c.checkpointUsed) {
        c.checkpointUsed = true;
-       const {mood,cause,summary} = tool.args;
-       message(s, "WAIFU_SAVE_MEMORY_NOTE", {tool:"checkpoint",args:{mood,cause,summary}}).catch(() => {});
+       const {mood,cause,summary,reason} = tool.args;
+       if (cause === "reconciliation") c.unresolved = false;
+       else if (cause === "disagreement" && mood === "annoyed") c.unresolved = true;
+       message(s, "WAIFU_SAVE_MEMORY_NOTE", {tool:"checkpoint",args:{mood,cause,summary,reason}}).catch(() => {});
+       const {action,expression} = tool.args;
+       tool.args = {action,expression};
      }
      const journalTool = tool.name === "lookup_character_journal";
      const memoryTool = ["remember_user_note","search_memory","forget_memory","schedule_reminder"].includes(tool.name);
@@ -1225,6 +1233,7 @@
      }
      s.model = ticket.model;
      s.openingMood = ticket.openingMood;
+     s.unresolved = ticket.unresolved;
      if (!s.hasConnected && !renewal && ticket.journalOpening?.entryDate) {
        s.pendingJournalOpening = ticket.journalOpening;
      }

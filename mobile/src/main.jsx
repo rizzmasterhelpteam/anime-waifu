@@ -1174,21 +1174,21 @@ function Application() {
           <div className="page-body">
             <p>
               {settings.memory
-                ? "Preferences can be shared across characters. Each character keeps separate notes, follow-ups, recent call summaries and a temporary mood."
+                ? "Preferences can be shared across characters. Each character keeps separate notes, follow-ups and recent call summaries. If a disagreement is still on her mind, you can edit the reason or delete it to reset her mood."
                 : "Conversation memory is off. You can still edit or delete saved notes."}
             </p>
             {!memory.some(item => item.note.trim()) && <p>No notes saved yet.</p>}
             {legacyNotes === null && <button className="text-button" disabled={busy} onClick={clearMemories}>Clear all memories</button>}
-            {memory.map(({note, scope, follow_up, summary, id}, index) => note.trim() && (
+            {memory.map(({note, scope, follow_up, summary, unresolved, id}, index) => note.trim() && (
               <article className="memory-note" key={id || index}>
-                <small>{scope === "shared" ? "All characters" : characterById(scope).name}{summary ? " · Call summary" : follow_up ? " · Follow-up" : ""}</small>
+                <small>{scope === "shared" ? "All characters" : characterById(scope).name}{unresolved ? " · Still on her mind" : summary ? " · Call summary" : follow_up ? " · Follow-up" : ""}</small>
                 {editingNote?.index === index ? (
                   <>
                     <textarea
                       aria-label="Edit saved note"
                       value={editingNote.text}
                       onChange={(event) => setEditingNote({ index, text: event.target.value })}
-                      maxLength={legacyNotes===null?320:160}
+                      maxLength={legacyNotes === null && !unresolved ? 320 : 160}
                       rows={3}
                     />
                     <button className="text-button" disabled={busy} onClick={() => updateNote(index, editingNote.text)}>Save note</button>

@@ -1,5 +1,5 @@
 import WebSocketClient from "npm:ws@8.18.3";
-import { bridge, configure, fishModel } from "./protocol.ts";
+import { bridge, configure, fishModel, recapOnClose } from "./protocol.ts";
 
 const endpoint = "wss://openrouter.ai/api/alpha/realtime?model=" + fishModel;
 
@@ -68,6 +68,14 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
   let limit: ReturnType<typeof setTimeout> | undefined;
   let inFlight: Promise<void> | undefined;
   let saving = Promise.resolve();
+  let recap: ReturnType<typeof recapOnClose> | undefined;
+  let unresolved = false;
+  function track(write: Promise<void>) {
+    pendingWrites.set(proof,write);
+    void write.finally(() => {
+      if (pendingWrites.get(proof) === write) pendingWrites.delete(proof);
+    });
+  }
   const handshake = setTimeout(() => stop(4010), 18000);
 
   async function balance(action: "check" | "meter" | "end", id = call) {
@@ -110,12 +118,23 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
     try {
       if (socket.readyState === WebSocket.OPEN) socket.close(code);
     } catch { /* already closed */ }
-    try {
-      upstream?.close();
-    } catch { /* already closed */ }
-    void Promise.resolve(inFlight).catch(() => {}).then(async () => {
+    // End customer metering immediately. Nothing from the private final
+    // turn can reach the app. Never extend an exhausted or revoked lease.
+    const end = Promise.resolve(inFlight).catch(() => {}).then(async () => {
       if (metering) await balance("end");
-    }).catch(() => {}).then(() => saving).finally(finish);
+    }).catch(() => {});
+    const flush = (async () => {
+      try {
+        if (code === 1000 && ready && upstream?.readyState === WebSocketClient.OPEN) {
+          await recap?.close();
+        }
+      } finally {
+        try { upstream?.close(); } catch { /* already closed */ }
+      }
+      await saving;
+    })().catch(() => {});
+    track(flush);
+    void Promise.all([end,flush]).finally(finish);
   }
   function send(data: object) {
     if (!closed && socket.readyState === WebSocket.OPEN) {
@@ -148,7 +167,7 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
         ready = true;
         clearTimeout(handshake);
         lastInput = Date.now();
-        send({ setupComplete: {}, journalOpening, openingMood, fishProof: proof });
+        send({ setupComplete: {}, journalOpening, openingMood, unresolved, fishProof: proof });
       }
       send({
         buddyBalance: {
@@ -180,7 +199,11 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
     });
     if (typeof frame.previousProof === "string") {
       const previous = pendingWrites.get(frame.previousProof);
-      if (previous) await Promise.race([previous, new Promise(resolve=>setTimeout(resolve,1100))]);
+      if (previous) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await Promise.race([previous,new Promise(resolve=>{timer=setTimeout(resolve,6000);})]);
+        clearTimeout(timer);
+      }
       if (closed) return;
     }
     const result = await backend.authorize(request);
@@ -194,6 +217,7 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
     if (!key) return stop(4010);
     const session = await result.json();
     user = session.userId;
+    unresolved = session.unresolved === true;
     if (closed) return;
     // Route through the same authenticated endpoint as Gemini. Existing Fish clients
     // can participate without understanding new private fields on a gesture.
@@ -204,33 +228,47 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
     const authorization = frame.authorization;
     const character = session.character;
     let last = "";
-    const checkpoint = (data: Record<string, unknown>) => {
-      if (!ready || closed || !session.continuity) return false;
+    const checkpoint = (data: Record<string, unknown>, final = false) => {
+      if (!ready || (closed && !final) || !session.continuity) return false;
       const summary = typeof data.summary === "string"
         ? Array.from(data.summary.trim().replace(/\s+/g," ")).slice(0,320).join("") : "";
       const mood = ["neutral","warm","excited","proud","annoyed","concerned","shy"].includes(String(data.mood)) ? data.mood : undefined;
-      if (!summary && !mood) return false;
+      const note = final && typeof data.note === "string"
+        ? Array.from(data.note.trim()).slice(0,160).join("") : undefined;
+      if (!summary && !mood && !note) return false;
+      const reason = mood === "annoyed" && data.cause === "disagreement" && typeof data.reason === "string"
+        ? Array.from(data.reason.trim()).slice(0,160).join("") : undefined;
       const payload = JSON.stringify({ action:"memory",operation:"checkpoint",
-        character,payload:{summary,mood,cause:mood && typeof data.cause==="string" ? data.cause.slice(0,24) : undefined,callId} });
+        character,payload:{summary,mood,reason,note,revision:session.memoryRevision,cause:mood && typeof data.cause==="string" ? data.cause.slice(0,24) : undefined,callId} });
       if (payload.length > 2048) return false;
+      if (summary) recap?.summarized();
       if (payload === last) return true;
       last = payload;
       saving = saving.then(async () => {
-        const res = await fetch(endpointUrl, {
-          method:"POST", headers:{authorization,"content-type":"application/json"},
-          body:payload, signal:AbortSignal.timeout(4000)
-        });
-        const result = await res.json();
-        if (!res.ok || result.saved !== true) throw Error("Checkpoint unavailable");
+        for (let attempt=0; attempt<2; attempt++) {
+          try {
+            const res = await fetch(endpointUrl, {
+              method:"POST", headers:{authorization,"content-type":"application/json"},
+              body:payload, signal:AbortSignal.timeout(3500)
+            });
+            if (res.status >= 500) throw Error("Service unavailable");
+            const result = await res.json();
+            if (result.conflict) return; // the owner edited or deleted memory
+            if (!res.ok || result.saved !== true) break;
+            if (typeof result.unresolved === "boolean" && result.unresolved !== unresolved) {
+              unresolved = result.unresolved;
+              send({unresolved});
+            }
+            console.info(JSON.stringify({event:"voice_checkpoint_saved",summary:!!summary,mood:!!mood,note:!!note,final}));
+            return;
+          } catch { /* Retry one transient failure with the same call key. */ }
+        }
+        throw Error("Checkpoint unavailable");
       }).catch(() => {
         if (last === payload) last = "";
         console.warn("voice_checkpoint_unavailable");
       });
-      const current = saving;
-      pendingWrites.set(proof,current);
-      void current.finally(() => {
-        if (pendingWrites.get(proof) === current) pendingWrites.delete(proof);
-      });
+      if (!closed) track(saving);
       return true;
     };
     adapter = bridge(session, (data) => upstream?.send(JSON.stringify(data)), send, checkpoint);
@@ -257,10 +295,16 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
       handshakeTimeout: 9000,
       maxPayload: 1048576,
     });
+    if (session.continuity) {
+      recap = recapOnClose(
+        frame => peer.send(JSON.stringify(frame)),
+        fields => checkpoint(fields, true),
+      );
+    }
     peer.on("open", () => {
       stage = "connected";
     });
-    peer.on("error", () => stop(4010));
+    peer.on("error", () => { recap?.finish(); stop(4010); });
     peer.on("unexpected-response", (_req: unknown, res: any) => {
       stage = "http_" + res.statusCode;
       let body = "";
@@ -276,6 +320,8 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
     });
     // A scheduled session rotation should keep the selected Fish voice.
     peer.on("close", (code: number, reason: Uint8Array) => {
+      recap?.finish();
+      if (closed) return;
       const cause = new TextDecoder().decode(reason);
       if (ready && (code === 1000 || code === 1012 || cause === "reservation_expired")) {
         stage = "provider_renew";
@@ -284,9 +330,10 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
       stop(4010);
     });
     peer.on("message", (raw: { toString(): string }) => {
-      if (closed) return;
       try {
         const event = JSON.parse(raw.toString());
+        if (ready) recap?.event(event);
+        if (closed) return;
         if (ready && event.type === "error" &&
           ["max_session_duration", "reservation_expired", "server_restart"].includes(event.error?.code)) {
           stage = "provider_renew";

@@ -9,7 +9,7 @@ create role authenticated;create role anon;create role service_role bypassrls;
 create function auth.uid() returns uuid language sql as 'select null::uuid';
 create function auth.jwt() returns jsonb language sql as 'select null::jsonb';
 insert into auth.users values('${user}'),('${other}');`);
-for (const migration of ['20261126120000_companion_memory','20261129075101_android_membership','20261212170000_buddy_memory','20261223182811_buddy_assistant','20261224160000_buddy_character_journal','20261229000000_buddy_continuity']){
+for (const migration of ['20261126120000_companion_memory','20261129075101_android_membership','20261212170000_buddy_memory','20261223182811_buddy_assistant','20261224160000_buddy_character_journal','20261229000000_buddy_continuity','20261229184230_buddy_emotional_threads']){
   await db.exec(readFileSync(new URL('../../supabase/migrations/'+migration+'.sql',import.meta.url),'utf8'))
 }
 await db.exec(`insert into public.companion_memory(user_id,notes) values('${user}','likes tea');
@@ -63,8 +63,46 @@ await db.exec("update public.buddy_continuity set mood_at=now()-interval '4 hour
 assert.equal((await run('resume')).emotion,null)
 assert.ok((await run('forget',{id:after.recent[0].id,previous:'Revision'})).deleted)
 assert.equal((await run('resume')).recent.length,4)
+const reason='We disagreed about changing the shared plan'
+const disagreement={mood:'annoyed',cause:'disagreement',reason}
+const revision=(await run('start')).revision
+assert.ok(revision)
+assert.ok((await run('checkpoint',{...disagreement,revision})).unresolved)
+await db.exec("update public.buddy_continuity set mood_at=now()-interval '14 days'")
+for(const mood of ['neutral','warm','excited','annoyed']){
+  await run('checkpoint',{mood,cause:'banter'})
+  const memory=await run('start')
+  assert.equal(memory.emotion.reason,reason)
+  assert.ok(memory.emotion.intensity>=.5)
+  assert.equal((await run('resume',{},'demon_queen')).emotion,null)
+}
+for(let i=0;i<7;i++)await run('checkpoint',{summary:'new call '+i,callId:'new-call-'+i})
+const thread=(await run('list')).notes.find(item=>item.unresolved)
+assert.equal(thread.note,reason)
+assert.equal((await run('resume')).recent.length,5)
+assert.ok((await run('edit',{previous:reason,id:thread.id,note:'We changed our shared plan'})).saved)
+assert.ok((await run('checkpoint',{...disagreement,revision})).conflict)
+assert.equal((await run('resume')).emotion.reason,'We changed our shared plan')
+assert.ok((await run('checkpoint',{mood:'neutral',cause:'reconciliation'})).saved)
+assert.equal((await run('start')).emotion,null)
+assert.ok(!(await run('list')).notes.some(item=>item.unresolved))
+await run('checkpoint',disagreement)
+assert.ok((await run('delete',{id:thread.id,previous:reason})).deleted)
+assert.equal((await run('resume')).emotion,null)
+await run('checkpoint',disagreement)
+assert.ok((await run('checkpoint',{cause:'reconciliation'})).saved)
+assert.equal((await run('resume')).emotion,null)
+assert.ok((await run('checkpoint',{cause:'disagreement',reason})).unresolved)
+const stale=(await run('resume')).revision
+const missedNote={revision:stale,note:'Choose quiet train seats'}
+assert.ok((await run('checkpoint',missedNote)).noteSaved)
+assert.ok((await run('checkpoint',missedNote)).noteSaved)
+assert.equal((await run('search',{query:'quiet'})).matches.length,1)
+assert.equal((await run('search',{query:'quiet'},'gothic_red')).matches.length,0)
 assert.ok((await run('clear')).invalid)
 assert.ok((await run('clear',{confirm:true})).cleared)
+assert.ok((await run('checkpoint',{...disagreement,revision:stale})).conflict)
+assert.equal((await run('resume')).emotion,null)
 assert.equal((await run('list')).notes.length,0)
 for(const [kind,limit] of [['shared',25],['personal',40],['follow_up',15]]){
   for(let n=0;n<limit;n++)assert.ok((await run('save',{kind,note:kind+n})).saved)

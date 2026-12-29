@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { bridge, configure, fishModel } from "./protocol.ts";
+import { bridge, configure, fishModel, recapOnClose } from "./protocol.ts";
 import { voiceSession } from "../_shared/voice-session.ts";
 
 const session = {
@@ -106,9 +106,13 @@ Deno.test("same user gets Fish only with supported version and explicit model", 
         quota++;
         return Response.json({ allowed: true });
       }
+      if (String(url).endsWith("/buddy_memory")) {
+        return Response.json({revision:"private-revision",opening:2,recap:[],recent:[{note:"Picked Kyoto"}],
+          emotion:{mood:"annoyed",intensity:0.5,unresolved:true,reason:"The puzzle answer was spoiled"}});
+      }
       throw Error("Unexpected call");
     };
-    const start = (androidVersionCode: unknown, liveModel = fishModel) =>
+    const start = (androidVersionCode: unknown, liveModel = fishModel, memory = false) =>
       voiceSession(
         new Request("https://example.invalid", {
           method: "POST",
@@ -116,13 +120,13 @@ Deno.test("same user gets Fish only with supported version and explicit model", 
           body: JSON.stringify({
             character: "seraphina",
             liveModel,
-            memoryEnabled: false,
+            memoryEnabled: memory, memoryNotes:true,
             memoryVersion: 2,
             motionVersion: 4,
             androidVersionCode,
           }),
         }),
-        ({ userId }) => Response.json({ userId }),
+        session => Response.json(session),
       );
     for (const code of [undefined, 1, 2, "3", 3.5]) {
       assert.equal((await start(code)).status, 400);
@@ -133,6 +137,14 @@ Deno.test("same user gets Fish only with supported version and explicit model", 
       assert.equal((await (await start(code)).json()).userId, "member");
     }
     assert.equal(quota, 2);
+    const fresh = await (await start(4,fishModel,true)).json();
+    assert.equal(fresh.unresolved,true);
+    assert.equal(fresh.openingMood,"annoyed");
+    assert.equal(fresh.memoryRevision,"private-revision");
+    assert.match(fresh.instructions,/puzzle answer was spoiled/);
+    assert.match(fresh.instructions,/Picked Kyoto/);
+    assert.match(fresh.instructions,/guarded tone/);
+    assert.doesNotMatch(JSON.stringify(configure(fresh)),/private-revision/);
   } finally {
     globalThis.fetch = savedFetch;
     vars.forEach((k, i) =>
@@ -250,4 +262,70 @@ Deno.test("legacy mobile Gemini checks membership even without memory",async()=>
     globalThis.fetch=old;
     names.forEach((k,i)=>before[i]===undefined?Deno.env.delete(k):Deno.env.set(k,before[i]!));
   }
+});
+
+Deno.test("conflict reasons are private and repair works even without a summary or action", () => {
+  const saved:any[]=[], ui:any[]=[];
+  const b = bridge({...session,continuity:true},()=>{},x=>ui.push(x),data=>saved.push(data));
+  const disagreement = {mood:"annoyed",cause:"disagreement",reason:"Spoiled the puzzle"};
+  b.fromProvider({type:"response.function_call_arguments.done",name:"perform_companion_cue",call_id:"a",
+    arguments:JSON.stringify({expression:"pout",...disagreement})});
+  assert.deepEqual(saved,[disagreement]);
+  assert.deepEqual(ui[0].toolCall.functionCalls[0].args,{expression:"pout"});
+  const repaired = {mood:"neutral",cause:"reconciliation"};
+  b.fromProvider({type:"response.function_call_arguments.done",name:"update_conversation",call_id:"b",
+    arguments:JSON.stringify(repaired)});
+  assert.deepEqual(saved,[disagreement,repaired]);
+  b.fromProvider({type:"response.function_call_arguments.done",name:"perform_companion_cue",call_id:"c",
+    arguments:JSON.stringify({cause:"reconciliation"})});
+  assert.deepEqual(saved.at(-1),repaired);
+  assert.equal(ui.length,1);
+});
+
+Deno.test("private backup on hangup waits for a running reply then accepts only recap fields",async()=>{
+  const sent:any[]=[],saved:any[]=[];
+  const c=recapOnClose(x=>sent.push(x),data=>!!saved.push(data));
+  c.event({type:"input_audio_buffer.speech_started"});
+  c.event({type:"response.created"});
+  const end=c.close();
+  assert.equal(sent.length,0);
+  c.event({type:"response.done"});
+  assert.deepEqual(sent.map(x=>x.type),["conversation.item.create","response.create"]);
+  c.event({type:"response.output_audio.delta",delta:"no playback"});
+  c.event({type:"response.function_call_arguments.done",name:"schedule_reminder",arguments:'{"summary":"bad"}'});
+  c.event({type:"response.function_call_arguments.done",name:"update_conversation",arguments:"broken"});
+  c.event({type:"response.done",response:{output:[{type:"function_call",name:"update_conversation",
+    arguments:JSON.stringify({summary:"Picked the blue suitcase",user:"different",revision:"stale"})}]}});
+  await end;
+  assert.deepEqual(saved,[{summary:"Picked the blue suitcase"}]);
+  assert.equal(sent.length,2);
+});
+
+Deno.test("skip backup for greetings, forgotten detail, and already saved turn; timeout and late reply are harmless",async()=>{
+  for(const mode of ["greeting","forgotten","saved","timeout"]) {
+    const sent:object[]=[];
+    const c=recapOnClose(x=>sent.push(x),()=>{throw Error("unexpected save")},10);
+    if(mode!=="greeting") c.event({type:"input_audio_buffer.committed"});
+    if(mode==="forgotten") c.event({type:"response.function_call_arguments.done",name:"forget_memory"});
+    if(mode==="saved") c.summarized();
+    await c.close();
+    c.event({type:"response.function_call_arguments.done",name:"update_conversation",arguments:'{"summary":"late"}'});
+    assert.equal(sent.length,mode==="timeout"?2:0);
+  }
+});
+
+Deno.test("only parse bounded private text output and never trust account fields",async()=>{
+  const sent:any[]=[],saved:any[]=[];
+  const c=recapOnClose(x=>sent.push(x),data=>!!saved.push(data));
+  const reply={type:"response.output_text.done",text:JSON.stringify({userId:"other",character:"gothic_red",
+      revision:"stale",summary:"Picked a blue suitcase",note:"Likes quiet seats",mood:"neutral",cause:"reconciliation"})};
+  c.event(reply);
+  assert.equal(saved.length,0);
+  c.event({type:"input_audio_buffer.speech_started"});
+  const end=c.close();
+  assert.deepEqual(sent[1].response.output_modalities,["text"]);
+  c.event(reply);
+  c.event(reply);
+  await end;
+  assert.deepEqual(saved,[{summary:"Picked a blue suitcase",note:"Likes quiet seats",mood:"neutral",cause:"reconciliation"}]);
 });
