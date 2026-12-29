@@ -1,3 +1,4 @@
+import { ownsCharacter } from "./access.mjs";
 import React, { useEffect, useRef, useState } from "react";
 import { CalendarBlank, Stack, Play, SpeakerSlash } from "@phosphor-icons/react";
 
@@ -16,9 +17,6 @@ const previewLines = {
   demon_queen: "Ah, there you are, mortal. I suppose the throne room can spare you a minute.",
 };
 
-export function ownsCharacter(access, id) {
-  return access.ownedCharacters?.includes(id) ?? (access.active || id === "seraphina");
-}
 
 export function PackOptions({ offers, onBuy, busy }) {
   return <div className="commerce-stack">

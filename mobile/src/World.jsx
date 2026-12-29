@@ -743,26 +743,28 @@ export default function World({
       style={{ backgroundImage: `url(/worlds/${character.id}.webp)` }}
     >
       <header className="world-header">
-        <button className="icon" aria-label="Choose character" onClick={onBack}>
-          <ArrowLeft />
-        </button>
-        <img src={character.sprite} alt="" />
-        <strong>{character.name}</strong>
-        <button className="icon" onClick={onBack} aria-label="Switch character">
-          <ArrowsLeftRight />
-        </button>
-        <button className="icon" onClick={onSettings} aria-label="Settings">
-          <GearSix />
-        </button>
-      </header>
-      {(voiceLimitReached || voiceActive) && (
-        <div className="voice-meter" role="status">
-          {voiceLimitReached
-            ? "Voice time is used up."
-            : warnTime ? (access.remainingSeconds <= 60 ? "1 minute left" : "5 minutes or less left")
-            : voice.state === "on" ? "Connected" : voice.notice || "Connecting…"}
+        <div className="world-toolbar">
+          <button className="icon" aria-label="Choose character" onClick={onBack}>
+            <ArrowLeft />
+          </button>
+          <img src={character.sprite} alt="" />
+          <strong>{character.name}</strong>
+          <button className="icon" onClick={onBack} aria-label="Switch character">
+            <ArrowsLeftRight />
+          </button>
+          <button className="icon" onClick={onSettings} aria-label="Settings">
+            <GearSix />
+          </button>
         </div>
-      )}
+        {(voiceLimitReached || voiceActive) && (
+          <div className="voice-meter" role="status">
+            {voiceLimitReached
+              ? "Voice time is used up."
+              : warnTime ? (access.remainingSeconds <= 60 ? "1 minute left" : "5 minutes or less left")
+              : voice.state === "on" ? "Connected" : voice.notice || "Connecting…"}
+          </div>
+        )}
+      </header>
       <div className="actor-space" ref={wrapper}>
         <div className={`speech-bubble${bubble?"":" hidden"}`} ref={bubbleElement} aria-live="polite" aria-atomic="true">
           {bubble}

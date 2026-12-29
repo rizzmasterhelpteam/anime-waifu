@@ -1,3 +1,4 @@
+import { ownsCharacter } from "./access.mjs";
 import { Capacitor, registerPlugin } from "@capacitor/core";
 import { Preferences } from "@capacitor/preferences";
 import { Browser } from "@capacitor/browser";
@@ -227,8 +228,7 @@ export async function loadRuntime() {
       sendMessage: async (msg) => {
         if (msg.type === "CLOUD_VOICE_TOKEN") {
           const access = await fetchAccess();
-          if ((!access.commerceVersion && !access.active) || access.remainingSeconds <= 0 ||
-              (access.ownedCharacters && !access.ownedCharacters.includes(msg.character)))
+          if (!ownsCharacter(access,msg.character) || !(access.remainingSeconds > 0))
             return {
               ok: false,
               code: "VOICE_LIMIT",
@@ -287,7 +287,10 @@ export async function loadRuntime() {
             msg.tool === "forget_memory" ? "forget" : msg.tool === "checkpoint" ? "checkpoint" : "save";
           const payload = operation === "checkpoint" ? {...msg.args,callId:msg.intentId} : msg.args || { note:msg.note };
           const key = [msg.intentId,msg.character,payload.query].join(":");
-          if (operation === "search" && recallCache.has(key)) return recallCache.get(key);
+          const cached = recallCache.get(key);
+          // Fish also writes recaps directly from the relay during a call.
+          // Never reuse a negative result or a stale previous conversation.
+          if (operation === "search" && cached && Date.now()-cached.at<2000) return cached.result;
           if (operation !== "search") recallCache.clear();
           const data = await api("android-access", {action:"memory",operation,character:msg.character,payload});
           if (data.memoryVersion !== 2) {
@@ -296,7 +299,7 @@ export async function loadRuntime() {
             return {ok:!error,saved:saved === true};
           }
           const result = {ok:!data.denied && !data.invalid && !data.conflict && !data.limit,...data};
-          if (operation === "search" && recallCache.size < 12) recallCache.set(key,result);
+          if (operation === "search" && result.matches?.length && recallCache.size < 12) recallCache.set(key,{at:Date.now(),result});
           return result;
         }
         if (msg.type === "WAIFU_AI_ACTION") {

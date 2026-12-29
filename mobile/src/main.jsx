@@ -40,7 +40,8 @@ import "./styles.css";
 import "./commerce.css";
 import Onboarding from "./Onboarding";
 import Reminders from "./Reminders.jsx";
-import Commerce, { ownsCharacter, plusSku, proSku, shopSkus } from "./Commerce";
+import { currentPlan, guardedScreen, hasAccess, ownsCharacter, signedInScreen } from "./access.mjs";
+import Commerce, { plusSku, proSku, shopSkus } from "./Commerce";
 
 const website = "https://anime-waifu-tawny.vercel.app";
 function Row({ label, value, onClick, children, icon: Icon }) {
@@ -95,7 +96,7 @@ function Application() {
   const [onboardingBack,setOnboardingBack]=useState(0);
   const [selectedPlan,setSelectedPlan]=useState(plusSku);
   const [roomReady, setRoomReady] = useState(false);
-  const [screen, showScreen] = useState(null);
+  const [requestedScreen, showScreen] = useState(null);
   const history = useRef([]), pendingScroll = useRef(0), roomBack = useRef(null);
   function setScreen(target) {
     history.current = [];
@@ -103,13 +104,12 @@ function Application() {
     showScreen(target);
   }
   const [settings, setSettings] = useState(defaultSettings),
-    [session, setSession] = useState(null);
+    [session, updateSession] = useState(null);
   const [boot, setBoot] = useState(false),
-    [debug, setDebug] = useState(false),
-    [preview, setPreview] = useState(false);
+    [debug, setDebug] = useState(false);
   const [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
-    [access, setAccess] = useState({ active: false, remainingSeconds: 0 });
+    [verified, setVerified] = useState(null);
   const [offers, setOffers] = useState({}),
     [shopTab, setShopTab] = useState("characters"),
     [voiceConnected, setVoiceConnected] = useState(false);
@@ -123,10 +123,48 @@ function Application() {
     sessionRef = useRef(null),
     settingsRef = useRef(settings),
     voiceId = useRef(null);
-  sessionRef.current = session;
+  const accessRevision = useRef(0);
+  const userId = session?.user.id;
+  const access = userId && verified?.userId === userId ? verified.value : {active:false,remainingSeconds:0};
+  const screen = guardedScreen(requestedScreen,userId,access,settings.character,demoOnboarding);
+  function setSession(next) {
+    if (sessionRef.current?.user.id !== next?.user.id) {
+      accessRevision.current++;
+      setVerified(null);
+      history.current = [];
+      invalidateRecall();
+    }
+    sessionRef.current = next;
+    updateSession(next);
+  }
+  function setAccess(value, owner = userId) {
+    if (!owner || sessionRef.current?.user.id !== owner) return false;
+    accessRevision.current++;
+    setVerified({userId:owner,value});
+    return true;
+  }
   settingsRef.current = settings;
   const character = characterById(settings.character);
-  const applyVoiceBalance = useCallback(balance => setAccess(previous => ({...previous, ...balance})), []);
+  const applyVoiceBalance = useCallback(balance => {
+    // Meter events may update counters, never the membership or its owner.
+    setVerified(previous => previous && previous.userId === userId && Number.isFinite(balance.remainingSeconds)
+      ? {...previous,value:{...previous.value,remainingSeconds:Math.max(0,balance.remainingSeconds),
+          monthlySeconds:balance.monthlySeconds,purchasedSeconds:Math.min(previous.value.purchasedSeconds || 0,Math.max(0,balance.purchasedSeconds||0))}} : previous);
+  }, [userId]);
+  useEffect(() => {
+    if (!userId || !access.active) return;
+    const remaining = Date.parse(access.expiresAt) - Date.now();
+    if (!Number.isFinite(remaining) || remaining <= 0) return;
+    const timer = setTimeout(() => {
+      if (!currentPlan(access)) {
+        setVerified(previous => previous && previous.userId === userId
+          ? {...previous,value:{...previous.value,active:false}} : previous);
+        if (isAndroid) Native.setOverlay({enabled:false}).catch(()=>{});
+      }
+      refreshAccess().catch(error=>notify(error.message));
+    }, Math.min(remaining+50, 2147483647));
+    return () => clearTimeout(timer);
+  }, [userId,access.active,access.expiresAt]);
   const notify = (message) => setNotice(message);
   function changeSettings(change) {
     setSettings((previous) => {
@@ -149,30 +187,30 @@ function Application() {
     }
   }
   async function refreshAccess(user = sessionRef.current?.user) {
-    if (!user) {
-      setAccess({ active: false, remainingSeconds: 0 });
-      return null;
-    }
+    if (!user || sessionRef.current?.user.id !== user.id) return null;
+    const revision = ++accessRevision.current;
     const value = await fetchAccess();
-    if (sessionRef.current && sessionRef.current.user.id !== user.id) return null;
-    setAccess(value);
+    if (revision !== accessRevision.current || !setAccess(value,user.id)) return null;
     if (isAndroid && settingsRef.current.floating) {
       await Native.setOverlay({
-        enabled: value.active && ownsCharacter(value, settingsRef.current.character),
+        enabled: currentPlan(value) && ownsCharacter(value, settingsRef.current.character),
         character: settingsRef.current.character,
         size: settingsRef.current.size,
         expiresAt: value.expiresAt,
       });
-      if (!value.active) changeSettings({ floating: false });
+      if (!currentPlan(value) || !ownsCharacter(value, settingsRef.current.character)) changeSettings({ floating: false });
     }
     return value;
   }
-  function signedInScreen(value, fallback = "characters") {
-    if (value?.onboardingEnabled && !value.active && !(value.purchasedSeconds > 0)) {
-      return value.onboardingComplete ? "onboarding-plans" : "onboarding";
+
+  // Google Play may finish a pending transaction after the purchase sheet
+  // has closed. Only a newly verified grant can dismiss the paywall.
+  useEffect(() => {
+    if (!demoOnboarding && !busy && screen === "onboarding-plans" && hasAccess(access)) {
+      setKeepIntro(false);
+      setScreen("characters");
     }
-    return fallback;
-  }
+  }, [demoOnboarding,busy,screen,verified]);
 
   function showOnboardingPlans() {
     setKeepIntro(true);
@@ -219,7 +257,7 @@ function Application() {
     pendingScroll.current = previous?.scroll || 0;
     const fallback = {floating:"settings",memory:"settings",reminders:"settings",help:"settings",upgrade:"plans",
       shop:"characters",balance:"account",plans:"account",membership:"account"};
-    showScreen(previous?.screen || (session || preview ? fallback[screen] || "characters" : "auth"));
+    showScreen(previous?.screen || (session ? fallback[screen] || "characters" : "auth"));
   }
   function openSettings() { navigate("settings"); }
   useLayoutEffect(() => {
@@ -297,7 +335,8 @@ function Application() {
       setSession(auth.data.session);
       if (isAndroid) {
         const status = await Native.status();
-        setDebug(status.debug);
+        // Device builds, including debug installs, use the real onboarding and payment flow.
+        setDebug(false);
         setSettings((previous) => ({
           ...previous,
           floating: status.overlayEnabled,
@@ -314,7 +353,7 @@ function Application() {
             ? lastPage.screen : canOpenRoom ? "world" : "characters";
           setScreen(signedInScreen(value, target === "world" && !canOpenRoom ? "characters" : target));
         } catch (error) {
-          setScreen("membership");
+          setScreen("onboarding-plans");
           notify(error.message);
         }
       } else if (!launch?.url) {
@@ -334,8 +373,6 @@ function Application() {
           setMemory([]);
           setLegacyNotes(null);
           setEditingNote(null);
-          setPreview(false);
-          setAccess({ active: false, remainingSeconds: 0 });
           setScreen("auth");
         }
         if (event === "PASSWORD_RECOVERY") {
@@ -376,8 +413,7 @@ function Application() {
             if (!sessionRef.current) return;
             task(async () => {
               await verifyPurchases(result.purchases || []);
-              const value = await refreshAccess();
-              if (value) setAccess(value);
+              await refreshAccess();
             });
           },
         );
@@ -514,8 +550,14 @@ function Application() {
         return;
       }
       setSession(current);
-      const value = await refreshAccess(current.user);
-      setScreen(signedInScreen(value));
+      try {
+        const value = await refreshAccess(current.user);
+        if (value) setScreen(signedInScreen(value));
+        else if (sessionRef.current?.user.id === current.user.id) setScreen("characters");
+      } catch (error) {
+        setScreen("onboarding-plans");
+        throw error;
+      }
     });
   }
   function openShop(tab = "characters") {
@@ -545,8 +587,8 @@ function Application() {
       if (result.cancelled) return;
       if (sessionRef.current?.user.id !== session.user.id) throw Error("Restore the purchase from the original account.");
       const value = await verifyPurchases(result.purchases, Boolean(current.checkoutEnabled));
-      setAccess(value);
-      if (screen === "onboarding-plans" && (value.active || value.purchasedSeconds > 0)) {
+      if (!setAccess(value)) return;
+      if (screen === "onboarding-plans" && hasAccess(value)) {
         setKeepIntro(false);
         changeSettings({character:"seraphina",lastOpenedCharacter:"seraphina"});
         navigate("world");
@@ -561,8 +603,8 @@ function Application() {
     await task(async () => {
       if (!isAndroid) throw Error("Restore purchases from the Android app.");
       const value = await verifyPurchases((await Native.restore()).purchases);
-      setAccess(value);
-      if (screen === "onboarding-plans" && (value.active || value.purchasedSeconds > 0)) {
+      if (!setAccess(value)) return;
+      if (screen === "onboarding-plans" && hasAccess(value)) {
         setKeepIntro(false);
         changeSettings({character:"seraphina",lastOpenedCharacter:"seraphina"});
         navigate("world");
@@ -573,7 +615,7 @@ function Application() {
     await task(async () => {
       if (!isAndroid)
         throw Error("Floating characters are available in the Android app.");
-      if (!access.active && !preview)
+      if (!settings.floating && (!currentPlan(access) || !ownsCharacter(access,character.id)))
         throw Error("Activate your membership first.");
       const result = await Native.setOverlay({
         enabled: !settings.floating,
@@ -728,7 +770,11 @@ function Application() {
               </button>
             )}
             <p className="plan-detail">Voice time is shared across your characters. Purchased hours carry over.</p>
-            <button className="primary" disabled={busy || demoOnboarding} onClick={()=>buy(selectedPlan)}>Continue to checkout</button>
+            {session && !verified && !demoOnboarding ? (
+              <button className="primary" disabled={busy} onClick={()=>task(()=>refreshAccess())}>Retry membership check</button>
+            ) : (
+              <button className="primary" disabled={busy || demoOnboarding} onClick={()=>buy(selectedPlan)}>Continue to checkout</button>
+            )}
             <button className="text-button" disabled={busy || demoOnboarding} onClick={restore}>Restore purchases</button>
             {demoOnboarding && <div className="preview-notice">Preview only · Checkout and restore are off.
               <button className="text-button" onClick={closeOnboarding}>Exit onboarding preview</button></div>}
@@ -838,7 +884,7 @@ function Application() {
               setKeepIntro(false);
               navigate("onboarding");
             }}>Preview onboarding · test build</button>}
-            {debug && <button className="text-button" onClick={()=>{setPreview(true);navigate("characters");}}>Developer preview · test build</button>}
+
             {authMode === "signin" && <p className="small centered">Sign in with your original account to restore purchases.</p>}
           </div>
         </section>
@@ -881,11 +927,11 @@ function Application() {
                     (settings.character === c.id ? "selected" : "")
                   }
                   style={{ backgroundImage: `url(/worlds/${c.id}.webp)` }}
-                  onClick={() => preview || ownsCharacter(access, c.id) ? changeSettings({ character: c.id }) : openShop()}
+                  onClick={() => ownsCharacter(access, c.id) ? changeSettings({ character: c.id }) : openShop()}
                 >
                   <span>
                     <strong>{c.name}</strong>
-                    <small>{preview || ownsCharacter(access, c.id) ? c.description : "Unlock in Shop"}</small>
+                    <small>{ownsCharacter(access, c.id) ? c.description : "Unlock in Shop"}</small>
                   </span>
                   {settings.character === c.id && <Check className="chosen-mark" weight="bold"/>}
                   <img src={c.sprite} alt="" />
@@ -895,9 +941,9 @@ function Application() {
             <button
               className="primary"
               onClick={() => {
-                if (preview || ownsCharacter(access, character.id)) {
+                if (ownsCharacter(access, character.id)) {
                   changeSettings({ lastOpenedCharacter: character.id });
-                  if (isAndroid && access.active && settings.floating) {
+                  if (isAndroid && currentPlan(access) && settings.floating) {
                     Native.setOverlay({ enabled: true, character: character.id, size: settings.size,
                       expiresAt: access.expiresAt }).catch(error => notify(error.message));
                   }
@@ -908,11 +954,7 @@ function Application() {
             >
               Enter {character.name}'s world
             </button>
-            {preview && (
-              <p className="small centered">
-                Developer preview · live voice requires a verified membership.
-              </p>
-            )}
+
           </div>
         </section>
       )}
@@ -1025,7 +1067,7 @@ function Application() {
                   className={settings.size === size ? "selected" : ""}
                   onClick={() => {
                     changeSettings({ size });
-                    if (settings.floating)
+                    if (settings.floating && currentPlan(access) && ownsCharacter(access,character.id))
                       task(() =>
                         Native.setOverlay({
                           enabled: true,
@@ -1065,7 +1107,7 @@ function Application() {
               <UserCircle size={48} />
               <div>
                 <strong>Your account</strong>
-                <p>{session?.user.email || "Developer preview"}</p>
+                <p>{session?.user.email || "Signed out"}</p>
               </div>
             </div>
             <Row icon={Crown} label="Plans" value={access.plan === "pro" ? "Pro" : access.active ? "Plus" : "No active plan"} onClick={() => navigate("plans")} />
@@ -1095,7 +1137,6 @@ function Application() {
                 task(async () => {
                   if (isAndroid) await Native.setOverlay({ enabled: false });
                   await cloud.auth.signOut();
-                  setPreview(false);
                   navigate("auth");
                 })
               }

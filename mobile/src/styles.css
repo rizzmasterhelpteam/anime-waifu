@@ -461,7 +461,12 @@ textarea {
 .character-card {
   position: relative;
   width: 100%;
-  height: clamp(116px, calc((100dvh - 315px)/3), 172px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40%;
+  align-items: center;
+  min-height: clamp(116px, calc((100dvh - 315px)/3), 172px);
+  padding: 0 6px 0 clamp(12px, 4vw, 18px);
+  gap: 6px;
   overflow: hidden;
   background-size: cover;
   background-position: 50% 35%;
@@ -479,12 +484,10 @@ textarea {
   border: 2px solid var(--accent);
 }
 .character-card span {
-  position: absolute;
-  z-index: 1;
-  left: 18px;
-  top: 50%;
-  transform:translateY(-50%);
-  max-width: 56%;
+  position: relative;
+  min-width: 0;
+  padding-block: 14px;
+  overflow-wrap: anywhere;
 }
 .character-card strong {
   display: block;
@@ -498,17 +501,15 @@ textarea {
   max-width: 130px;
 }
 .character-card > img {
-  position: absolute;
-  height: 168%;
-  width: 45%;
-  object-fit: cover;
-  object-position: 50% 0;
-  right: 0;
-  top: 5px;
+  position: relative;
+  width: 100%;
+  height: clamp(102px, calc((100dvh - 357px)/3), 158px);
+  object-fit: contain;
+  object-position: center;
 }
 .world {
   height: 100dvh;
-  min-height: 440px;
+  min-height: 0;
   position: relative;
   background-size: cover;
   background-position: center;
@@ -519,12 +520,14 @@ textarea {
   top: 0;
   left: 0;
   right: 0;
+  z-index: 4;
+}
+.world-toolbar {
   display: flex;
   align-items: center;
   gap: 7px;
   padding: calc(7px + env(safe-area-inset-top)) 7px 7px;
   background: #1a1726d9;
-  z-index: 4;
 }
 .world-header img {
   width: 40px;
@@ -641,10 +644,7 @@ textarea {
   height: 33px;
 }
 .voice-meter {
-  position: absolute;
-  top: 60px;
-  left: 0;
-  right: 0;
+  overflow-wrap: anywhere;
   text-align: center;
   padding: 8px;
   background: #21182bd9;
@@ -988,6 +988,7 @@ button:enabled:active { opacity:.82; }
   background:#30283f; color:#e2d2ff; font-weight:600; font-size:14px;
 }
 .characters {
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
   background:linear-gradient(165deg,#282035,#19191f 42%);
   padding-bottom:env(safe-area-inset-bottom);
 }
@@ -998,7 +999,12 @@ button:enabled:active { opacity:.82; }
 }
 .character-card small {color:#ece5f8;}
 .character-card strong {font-size:clamp(18px,5.6vw,23px);}
-.world-header strong {min-width:0;}
+.world-header strong, .page-header strong {min-width:0;overflow-wrap:anywhere;}
+.world-toolbar .icon, .top-line .icon, .top-line .shop-link, .end-call {flex-shrink:0;}
+.top-line .brand, .voice-panel p {min-width:0;overflow-wrap:anywhere;}
+.world-controls {max-height:64dvh;overflow-y:auto;overscroll-behavior:contain;}
+.voice-panel p {line-height:1.4;}
+.world-actions .talk-button {flex-shrink:0;}
 .world-actions .outline {min-width:130px;}
 .world-controls {padding:15px 20px calc(18px + env(safe-area-inset-bottom));}
 .world-actions {padding-top:14px;}
@@ -1013,8 +1019,7 @@ button:enabled:active { opacity:.82; }
   .top-line {padding-inline:12px 6px; gap:3px;}
   .top-line .brand {font-size:16px;gap:6px;}
   .page-body {padding-inline:16px;}
-  .character-card span {left:12px;}
-  .world-header {gap:3px;padding-inline:3px;}
+  .world-toolbar {gap:3px;padding-inline:3px;}
   .world-header img {width:32px;height:32px;}
   .world-header strong {font-size:16px;}
   .world-controls {padding-inline:14px;}
@@ -1032,7 +1037,7 @@ button:enabled:active { opacity:.82; }
   .characters .page-body {padding-block:0 12px;}
   .characters .page-body > p {margin-bottom:10px;}
   .characters h1 {font-size:24px;}
-  .top-line {padding-block:9px;}
+  .top-line {padding-block:calc(9px + env(safe-area-inset-top)) 9px;}
   .activity-sheet {padding-top:14px;}
   .activity-sheet h2 {margin-bottom:15px;font-size:21px;}
   .activity-sheet h3 {margin-top:14px;}
