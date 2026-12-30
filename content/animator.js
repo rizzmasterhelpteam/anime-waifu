@@ -656,14 +656,17 @@
       const thoughtful=face==="concern" || face==="thinking" || face==="shy" || face==="blush" || face==="embarrassed";
       const firm=face==="mad" || face==="proud" || face==="pout";
       const voiced=face && mouth>.13;
-      const tempo=red?1.16:queen?.83:1;
+      const animated=face==="laugh" || face==="surprised" || face==="mad" || face==="smirk";
+      // Strong reactions carry the accent into the next phrase. Retain the
+      // gentler sway for comfort, and keep the rig anchored to its feet.
+      const tempo=(red?1.16:queen?.83:1)*(animated?1.12:1);
       if(voiced){
         const phrase=gap>255;
         const stress=mouth>.51 && mouth>d.level+.21;
         if((phrase || stress) && now-d.accent>560/tempo){
           d.accent=now;
           d.sign=firm || face==="surprised" ? 1 : thoughtful ? -1 : -d.sign;
-          d.strength=(red?.024:queen?.013:.018)*(phrase?1:.74)*(thoughtful?.7:1);
+          d.strength=(red?.024:queen?.013:.018)*(phrase?1:.74)*(thoughtful?.7:animated?1.36:1);
         }
         d.lastVoice=now;
       }
@@ -671,7 +674,8 @@
       const age=(now-d.accent)*tempo;
       const arc=age<440 ? Math.sin(Math.PI*age/440)**2 : 0;
       const ease=1-Math.exp(-dt*13);
-      const stance=firm?.012:thoughtful?-.013:face==="surprised"?.016:0;
+      const stance=face==="smirk" ? -.016 : face==="mad" ? .019 :
+        firm?.012:thoughtful?-.013:face==="surprised"?.021:0;
       const target=face ? (stance + d.sign*d.strength*arc) * (red?1.06:queen?.86:1) : 0;
       d.roll+=(target-d.roll)*ease;
       // Glance aside briefly in a thinking pause and meet the listener again.

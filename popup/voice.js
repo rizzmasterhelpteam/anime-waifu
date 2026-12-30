@@ -165,13 +165,26 @@
      if (priority === "fallback" && track.changes.length) return;
      track.directed = priority === "model" && !!cue.expression;
      track.face = face;
+     // One gesture, up to two directed faces. Keep the transition on the
+     // buffered audio track, so an interruption discards it with the sound.
+     track.nextFace = null;
+     // Even audio-only replies can have a long reaction. Let momentary
+     // surprise settle without guessing a new mood for serious lines.
+     track.settle = track.explicit ? null :
+       face === "surprised" ? "thinking" : face === "laugh" ? "smile" : null;
+     track.switchAt = track.quietSince = null;
+     if (track.directed && faceCues.has(cue.nextExpression) &&
+         !["wink","eye_roll","neutral"].includes(cue.nextExpression)) {
+       const next = WAIFU_REACTIONS.speechFace(c.character,{expression:cue.nextExpression});
+       if (next !== face) track.nextFace = next;
+     }
      if (track.directed || track.explicit) track.changes.length = 0;
      return;
    }
    // Output text is incremental and has no guaranteed word timestamps.
    // Associate it with the nearby audio, and debounce tiny transcript deltas.
    const at = Math.max(0,(c.replyAudioEnd || 0) - (c.replyAudioStart || 0) - .14);
-   if (track.directed && at < 1.25) return;
+   if (track.nextFace || (track.directed && at < 1.25)) return;
    const last = track.changes.at(-1);
    if (last?.face === face) return;
    if (last && at - last.at < .8) {
@@ -193,7 +206,22 @@
    for(let i=track.changes.length-1;i>=0;i--){
      if(track.changes[i].at<=elapsed){change=track.changes[i];break;}
    }
-   const speechFace = now >= track.onset ? (change?.face || track.face) : null;
+   const follow = track.nextFace || (!change && track.settle);
+   if (follow && now >= track.onset && track.switchAt == null) {
+     // Wait for the first real phrase break. Continuous speech can instead
+     // change on a stressed syllable. Do not switch on trailing silence.
+     const age = now - track.onset;
+     if (mouthOpen <= .12) {
+       track.quietSince ??= now;
+     } else {
+       const gap = now - (track.quietSince ?? now);
+       if ((age >= .85 && gap >= .12) || (age >= 2 && mouthOpen >= .45) || age >= 2.6)
+         track.switchAt = now;
+       track.quietSince = null;
+     }
+   }
+   const speechFace = now >= track.onset
+     ? (follow && track.switchAt != null && now >= track.switchAt ? follow : change?.face || track.face) : null;
    return {mouthOpen,speechFace};
  }
 
@@ -350,7 +378,7 @@
 
  async function handleMotionTool(s, c, tool) {
    if (tool.name === requestTool) return handleRequestedMotion(s, c, tool.args?.movement);
-   const {action, expression} = tool.args || {};
+   const {action, expression, nextExpression} = tool.args || {};
    const explicit = requestOnly.has(action);
    const cueTool = tool.name === "perform_companion_cue";
    if ((!cueTool && tool.name !== "animate_companion") || (!action && !expression) ||
@@ -360,14 +388,14 @@
    if (c.motionUsed || (explicit && directCue(c)?.action !== action)) {
      // A late facial direction may refine a fallback without replaying the body.
      if (globalThis.WAIFU_REACTIONS && expression && !explicit && !c.directMotion && c.performanceTrack && !c.performanceTrack.directed) {
-       markSpeechFace(c,{expression},"model");
+       markSpeechFace(c,{expression,nextExpression},"model");
      }
      return {played:false};
    }
    c.motionUsed = true;
    c.fallbackCancel?.();
    if (globalThis.WAIFU_REACTIONS && s.audio) {
-     return queueAvatarCue(s, c, {action, expression}, explicit ? "explicit" : "contextual", tool.id);
+     return queueAvatarCue(s, c, {action, expression, nextExpression}, explicit ? "explicit" : "contextual", tool.id);
    }
    if (cueTool && (!explicit || expression)) {
      if (s.model === "gemini-live-1" && s.audio) {
@@ -1062,8 +1090,8 @@
              return deliver(s,"WAIFU_AI_ACTION",{actingState:c.feelings,unresolved:c.unresolved});
            }
          }).catch(() => {});
-       const {action,expression} = tool.args;
-       tool.args = {action,expression};
+       const {action,expression,nextExpression} = tool.args;
+       tool.args = {action,expression,nextExpression};
      }
      const journalTool = tool.name === "lookup_character_journal";
      const memoryTool = ["remember_user_note","search_memory","forget_memory","schedule_reminder"].includes(tool.name);

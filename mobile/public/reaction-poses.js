@@ -146,11 +146,12 @@
     const line = words.split(/[.!?。！？\n]+\s*(?=\S)/u).at(-1);
     if (/\b(?:i'm (?:so |really )?sorry|that sounds (?:hard|tough|rough)|here for you|that must (?:hurt|be hard)|don't worry|that's awful|are you okay)\b|大丈夫|ごめん|चिंता मत/u.test(line)) return "concern";
     if (/\b(?:ha[ -]?ha(?:ha)*|hehe|giggles?|laughs?|hilarious)\b|ふふ|あはは|हाहा/u.test(line)) return "laugh";
-    if (/\b(?:unacceptable|how dare|furious|i'm (?:so )?(?:angry|mad)|enough of that)\b|許さない|怒った|गुस्सा/u.test(line)) return "mad";
+    if (/\b(?:unacceptable|how dare|you dare|absolutely not|furious|i'm (?:so )?(?:angry|mad)|enough of that)\b|許さない|怒った|गुस्सा/u.test(line)) return "mad";
     if (/\b(?:blush(?:ing)?|embarrass(?:ing|ed)|flustered|you're too sweet|i'm shy)\b|恥ずかしい|शर्म/u.test(line)) return "shy";
-    if (/\b(?:wow|no way|oh my gosh|what a surprise|seriously|unbelievable)\b|まさか|びっくり|अरे वाह/u.test(line)) return "surprised";
+    if (/\b(?:wow|no way|oh my gosh|oh my god|what the hell|are you kidding|what a surprise|seriously|unbelievable)\b|まさか|びっくり|अरे वाह/u.test(line)) return "surprised";
+    if (/\b(?:you got me|you little rascal|nice try|your majesty|how very clever)\b/u.test(line)) return "smirk";
     if (/\b(?:hmm+|let me think|i wonder|maybe we|let's see)\b|うーん|なるほど|सोचने दो/u.test(line)) return "thinking";
-    if (/\b(?:congrat(?:s|ulations)|amazing|proud of you|well done|great job|you did it|that's wonderful|yay|thank you|love that|happy to|so glad)\b|やった|すごい|ありがとう|बधाई|शाबाश/u.test(line)) return "smile";
+    if (/\b(?:congrat(?:s|ulations)|amazing|proud of you|we won|yatta|well done|great job|you did it|that's wonderful|yay|thank you|love that|happy to|so glad)\b|やった|すごい|ありがとう|बधाई|शाबाश/u.test(line)) return "smile";
     return null;
   }
   function speechFace(character, cue = {}) {

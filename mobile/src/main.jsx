@@ -39,6 +39,7 @@ import World from "./World";
 import "./styles.css";
 import "./commerce.css";
 import Onboarding from "./Onboarding";
+import LanguageStyle from "./LanguageStyle.jsx";
 import Reminders from "./Reminders.jsx";
 import { currentPlan, guardedScreen, hasAccess, ownsCharacter, signedInScreen } from "./access.mjs";
 import Commerce, { plusSku, proSku, shopSkus } from "./Commerce";
@@ -1024,6 +1025,7 @@ function Application() {
                 ))}
               </div>
             </Row>
+            {userId && <LanguageStyle key={userId} user={session.user} />}
             <h2>Privacy & access</h2>
             <Toggle
               label="Conversation memory"

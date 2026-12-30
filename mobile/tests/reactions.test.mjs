@@ -612,6 +612,22 @@ test("Android voice buffers once per reply and starts one motion on the audible 
     clearPlayback(s);
     assert.equal(playbackFrame(s,7.27).speechFace,null);
     assert.equal(playbackFrame(s,7.27).mouthOpen,0);
+    await finish();
+    audio.currentTime=9;
+    const startCount=actions.length;
+    await tool("two-faces","perform_companion_cue",{expression:"surprised",nextExpression:"proud",action:"nod"});
+    for(let i=0;i<9;i++)await packet(.113);
+    await packet(0); await packet(0);
+    for(let i=0;i<6;i++)await packet(.09);
+    await finish();
+    assert.equal(playbackFrame(s,9.3).speechFace,"surprised");
+    assert.equal(playbackFrame(s,10.12).speechFace,"surprised");
+    assert.equal(playbackFrame(s,10.24).speechFace,"surprised");
+    assert.equal(playbackFrame(s,10.37).speechFace,"proud");
+    assert.equal(playbackFrame(s,10.8).speechFace,"proud");
+    assert.equal(actions.length,startCount+1);
+    clearPlayback(s);
+    assert.equal(playbackFrame(s,10.81).speechFace,null);
   } finally {
     clearPlayback(s);
   }

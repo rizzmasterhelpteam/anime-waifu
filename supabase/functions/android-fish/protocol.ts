@@ -201,6 +201,7 @@ export function bridge(
   const schema = cue?.parametersJsonSchema as {properties?: Record<string, {enum?: string[]}>} | undefined;
   const faces = new Set(schema?.properties?.expression?.enum);
   const actions = new Set(schema?.properties?.action?.enum);
+  const nextFaces = new Set(schema?.properties?.nextExpression?.enum);
   const pending = new Map<string, string>();
   const content = (serverContent: object) => app({ serverContent });
   let opening = true;
@@ -262,7 +263,8 @@ export function bridge(
               text:
                 (session.unresolved ? "Stay guarded about the outstanding disagreement without bringing it up. " :
                   session.character === "gothic_red" ? "Sound absolutely thrilled to hear from me! One quick, bright burst of excitement with a big jump in pitch. " :
-                  session.character === "demon_queen" ? "Challenge me in a commanding, mockingly superior voice. Put a sharp sarcastic bite on the last word. " : "") +
+                  session.character === "demon_queen" ? "Challenge me in a commanding, mockingly superior voice. Put a sharp sarcastic bite on the last word. " :
+                  "Greet me like a delighted best friend about to let me in on a joke. Keep the spark through the last word. ") +
                 "Open this new call immediately in English with one fresh line guided by the current context. No tools, journal story, job update or preamble for this first line. Focus on the listener. Leave space for my reply.",
             }],
           },
@@ -357,6 +359,7 @@ export function bridge(
               if (face) args.expression = face;
               if (gesture) args.action = gesture;
             }
+            if (!args.expression || !nextFaces.has(args.nextExpression)) delete args.nextExpression;
             const fields = extractFields(args);
             if (session.continuity !== false && (fields.mood || fields.summary)) checkpoint?.(fields);
             // Never put private recap data in an animation message.

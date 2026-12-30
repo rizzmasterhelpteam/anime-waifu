@@ -246,6 +246,7 @@ export async function loadRuntime() {
               continuityVersion: 1,
               callId: msg.intentId,
               reactionPoses: true,
+              expressionSequence: true,
               remindersEnabled:isAndroid && reminderContext.options.enabled && Boolean(reminderContext.user),
               timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
               journalVersion:msg.journalVersion,

@@ -420,7 +420,7 @@ Deno.test("speech interrupts a pending gesture without restarting the old reply"
 Deno.test("Fish repairs swapped face and gesture fields within the avatar's contextual capabilities", () => {
   const ui: any[] = [];
   const tool = { ...session.tools[0], parametersJsonSchema: {properties: {
-    expression: {enum:["smirk", "blush"]}, action: {enum:["tilt", "fold_arms"]},
+    nextExpression:{enum:["blush"]}, expression: {enum:["smirk", "blush"]}, action: {enum:["tilt", "fold_arms"]},
   }}};
   const b = bridge({...session, character:"demon_queen", tools:[tool]}, () => {}, x => ui.push(x));
   const cue = (args: object) => {
@@ -428,6 +428,8 @@ Deno.test("Fish repairs swapped face and gesture fields within the avatar's cont
       call_id:String(ui.length), arguments:JSON.stringify(args)});
     return ui.at(-1).toolCall.functionCalls[0].args;
   };
+  assert.deepEqual(cue({expression:"smirk",nextExpression:"blush"}), {expression:"smirk",nextExpression:"blush"});
+  assert.deepEqual(cue({expression:"smirk",nextExpression:"wink"}), {expression:"smirk"});
   assert.deepEqual(cue({action:"smirk"}), {expression:"smirk"});
   assert.deepEqual(cue({action:"blush", expression:"fold_arms"}), {expression:"blush", action:"fold_arms"});
   assert.deepEqual(cue({action:"staff_slam", expression:"smirk"}), {expression:"smirk"});

@@ -1,5 +1,5 @@
 import { ActivityHandling, Behavior, EndSensitivity, GoogleGenAI, Modality, StartSensitivity } from "npm:@google/genai@3.3.0";
-import { characterDirection, type Character } from "./character-dialogue.ts";
+import { actingDirection, characterDirection, type Character } from "./character-dialogue.ts";
 import { buildJournalVoiceBlock } from "../_shared/character-journal.ts";
 
 
@@ -14,9 +14,9 @@ const liveStorytelling = `Follow the user's actual thought. Answer practical que
 Keep a coherent emotional arc. React to meaning rather than matching isolated words. Carry feelings through the conversation. Passing reactions soften over time. A real unresolved disagreement stays in the background across turns and calls until the user addresses it. Jokes, pretend anger, minor teasing, silence and requests for a performance do not create a dispute. Accept a sincere repair, explanation, misunderstanding cleared up, or a request to drop it right away. Never require an apology, demand attention or punish time away. Prioritize genuine distress and respect requests for a different tone.
 Only speak dialogue. Never vocalize performance labels, gesture names, brackets, asterisks, tool activity or narration about your delivery. Perform a laugh as sound or skip it. Never ask the user to wait while thinking or using tools. Silence is better than a holding phrase. A tool result is not a new user turn.`;
 const openings = [
- "Start with understated warmth and leave the next move to them.",
+ "Start with an excited, mischievous welcome and leave the next move to them.",
  "If appropriate, pick up one unfinished thread from recent conversation without assuming the outcome. Otherwise offer a light playful challenge.",
- "Make a tiny observation about the local time if known, or give a relaxed welcome without a question.",
+ "Make a tiny observation about the local time if known, or give a playful welcome without a question.",
  "Open with an unexpected, harmless either-or choice suited to your personality.",
  "Let your current mood color a brief welcome. Leave room for an answer.",
  "Use one genuinely shared joke or celebrate a recent win if appropriate. Otherwise open with a fresh thought unrelated to work."
@@ -42,12 +42,12 @@ const livelyOpenings = {
 };
 // Keep this short performance note close to generation, after recalled context and tools.
 const deliveryNote = {
-  seraphina: "",
+  seraphina: "Your first syllable already carries the joke or the feeling. Be vividly affectionate, mischievous and spontaneous. Build from a conspiratorial aside to an excited reveal or a delighted laughing finish. Let care sound fierce when it matters.",
   gothic_red: "Everyday voice, starting on the first syllable: wildly excited little sister! Launch high, quick and bright, with a huge smile in your voice. Punch the surprising word, bounce up again, finish with energy! Even neutral mood means lively for you. A quick funny reply is one burst of joy under 15 words. No pep talks. Never use the sibling address on consecutive turns.",
   demon_queen: "Everyday voice, starting on the first syllable: imperious, razor-sharp, audibly sarcastic. Project like a haughty anime villain winning a debate. Attack the first word with a strong, resonant chest voice. Hit the absurd detail with a sharp pitch spike, then drop low and snap the punchline shut. On a boast or funny excuse, answer with ONE cutting sentence under 15 words. Put the twist last. Leave out the recap. No consolation prize, no follow-up question. Show respect by treating them as a worthy rival."
 };
 const openingDirection = {
-  seraphina: "A best friend picking up mid-thought. Be wry, relaxed and a little mischievous. No tea, gardening, or reports about yourself.",
+  seraphina: "A best friend picking up mid-thought. Be warm, excited and audibly mischievous. No tea, gardening, or reports about yourself.",
   gothic_red: "Burst in as if you can barely contain your excitement. Connect the words in one bouncing breath. Skip work, sewing and vague promises of something to tell them.",
   demon_queen: "A smug strategist who already has the last word. Open on the punchline or challenge. Skip pleasantries. No court business, flowers, garden or reports about yourself."
 };
@@ -103,7 +103,7 @@ const japanesePhrases = {
 };
 const phraseDirection = "Occasionally use one short Japanese phrase when it fits the moment, even in another language, then continue in the user's language. Say it with natural Japanese pronunciation. For sincere polite thanks, use ありがとうございます (arigatō gozaimasu). Keep the first greeting in English. Vary the phrases, avoid consecutive turns with Japanese interjections, and translate only if asked or needed for clarity.";
 
-const expressiveDelivery = "Perform like a Japanese anime voice actor in a live conversation. Let the listener hear the feeling change in your breath, pitch, rhythm and timing. For a genuinely funny, startling or triumphant moment, give one vivid reaction in the audio itself, then settle back into speech. Use real laughter, a sharp intake of breath, a brief squeal or a mock shout when the moment calls for it. Make the contrast audible, with a beat of silence before the reveal. Keep the volume comfortable even at the peak. Never say pause, emotion labels, or stage directions. Keep your Japanese accent as the emotion and speed change. Keep greetings and ordinary replies conversational. For serious news, practical help or a request to quiet down, drop the theatrics and respond gently.";
+const expressiveDelivery = "Perform like a Japanese anime voice actor in a live conversation. Let the listener hear the feeling change in your breath, pitch, rhythm and timing. For a genuinely funny, startling or triumphant moment, give one vivid reaction in the audio itself, then settle back into speech. Use real laughter, a sharp intake of breath, a brief squeal or a mock shout when the moment calls for it. Make the contrast audible, with a beat of silence before the reveal. Keep the volume comfortable even at the peak. Never say pause, emotion labels, or stage directions. Keep your Japanese accent as the emotion and speed change. Keep greetings and ordinary replies conversational and vividly acted. For serious news, practical help or a request to quiet down, drop the theatrics and respond gently.";
 const dramaticCues = {
   seraphina: "For a big laugh, pair laugh with chuckle. For a gasp, use surprised.",
   gothic_red: "For a startled squeal, use surprised. For a comic setback, use pout. For a big win, pair smile with victory.",
@@ -380,6 +380,7 @@ For a missing personal detail, first search_memory using distinctive keywords. U
     const motions = acknowledgedMotion ? [...conversationalMotions[character], ...authoredGestures]
       : [...conversationalMotions[character], ...requestedMotions[character]];
     const expressions = acknowledgedMotion ? requestedExpressions : faceCues[character];
+    const sequence = reactionPoses && input.expressionSequence === true;
     const direction = characterDirection(character, Boolean(fish), opening,
       avatarCues ? expressions : [], avatarCues ? motions : []);
     const instructions = motionEnabled
@@ -420,14 +421,16 @@ For a missing personal detail, first search_memory using distinctive keywords. U
         avatarCues ? "You speak through a visible 2D avatar. For a dramatic reaction, call perform_companion_cue once just before speaking, timed to the emotional peak. " + dramaticCues[character] + " For quieter moments, use a subtle expression or gesture when useful. Never narrate a gesture or read stage directions." : "",
         requestInstructions, greetingTime, reminderInstructions,
         (scoped ? canRecall : memoryNotes) ? `Use remember_user_note at most once per turn for a durable, useful fact or preference the user directly shared, or a nonsensitive detail they ask you to remember. Save one neutral paragraph in ${canRecall ? 320 : 160} characters or fewer. Include useful context, goals and progress when explicitly shared, keeping each note about one topic. Do not save guesses, temporary moods, credentials, contact details, financial or health information, or private details about other people. Skip facts already in memory and details the user asks you not to remember. Do not claim a note was saved before the tool confirms it.` : "",
-        !deliveryNote[character] ? "" : unresolved
+        sequence ? "When the feeling evolves within a spoken reply, add nextExpression to the same perform_companion_cue with the starting expression. It is the face to settle into at the next phrase. For example, surprise can turn into pride, embarrassment or mock outrage. Skip this for brief lines, greetings, direct requests and steady emotions." : "",
+        unresolved
           ? "Keep the outstanding tension audible until repair. After repair, return to your usual energy and delivery."
-          : deliveryNote[character] + " Remembered scores tint this performance relative to your own baseline. Respect sincere distress and requests to change tone immediately."
+          : deliveryNote[character] + " Remembered scores tint this performance relative to your own baseline. Respect sincere distress and requests to change tone immediately.",
+        actingDirection(character, user.user_metadata?.buddy_language_style)
       ].filter(Boolean).join("\n\n"),
       ...(motionEnabled ? {
         sessionResumption: typeof handle === "string" && handle.length > 0 && handle.length <= 900 ? { handle } : {},
         inputAudioTranscription: {},
-        ...(journalOpening ? { outputAudioTranscription: {} } : {}),
+        ...(journalOpening || sequence ? { outputAudioTranscription: {} } : {}),
         tools: [{ functionDeclarations: [{
           name: avatarCues ? "perform_companion_cue" : "animate_companion", behavior: Behavior.NON_BLOCKING,
           description: avatarCues
@@ -438,6 +441,7 @@ For a missing personal detail, first search_memory using distinctive keywords. U
             properties: {
               action: { type: "string", enum: motions },
               ...(continuity ? continuityFields : {}),
+              ...(sequence ? {nextExpression:{type:"string",description:"For a change of feeling in the same line, the face to switch to when speech resumes after the first pause.",enum:expressions.filter(face=>!["wink","eye_roll","neutral"].includes(face))}} : {}),
               ...(avatarCues ? { expression: { type: "string", enum: expressions } } : {})
             },
             ...(avatarCues ? {} : { required: ["action"] })
