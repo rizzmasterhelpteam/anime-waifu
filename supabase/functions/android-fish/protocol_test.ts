@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { bridge, configure, fishModel, recapOnClose } from "./protocol.ts";
+import { characterDirection } from "../_shared/character-dialogue.ts";
 import { voiceSession } from "../_shared/voice-session.ts";
 
 const session = {
@@ -336,13 +337,15 @@ Deno.test("greeting pattern masks uncommon words, no private state in the animat
   b.fromApp({clientContent:{turnComplete:true}});
   b.fromProvider({type:"response.output_audio_transcript.delta",delta:"[giggles]"});
   b.fromProvider({type:"response.output_audio.delta",delta:"stage-pcm"});
+  b.fromProvider({type:"response.output_audio_transcript.delta",delta:"*quiet, dry chuckle*"});
+  b.fromProvider({type:"response.output_audio.delta",delta:"second-stage-pcm"});
   b.fromProvider({type:"response.output_audio_transcript.delta",delta:"Welcome back Oolong, ready?"});
   b.fromProvider({type:"response.output_audio.delta",delta:"real-pcm"});
   b.fromProvider({type:"response.done",response:{status:"completed"}});
   assert.equal(saved.length,1);
   assert.match(saved[0].openingPattern,/welcome back/);
   assert.doesNotMatch(saved[0].openingPattern,/oolong/i);
-  assert.doesNotMatch(JSON.stringify(ui),/giggles|stage-pcm/);
+  assert.doesNotMatch(JSON.stringify(ui),/giggles|chuckle|stage-pcm/);
   b.fromProvider({type:"response.function_call_arguments.done",name:"perform_companion_cue",call_id:"emotion",
     arguments:JSON.stringify({expression:"smile",mood:"warm",secondary:"shy",summary:"Picked a trip",takeaway:"Kyoto",importance:"high"})});
   assert.equal(saved[1].secondary,"shy");
@@ -360,4 +363,63 @@ Deno.test("memory disabled on either a fresh or resumed private call",()=>{
       arguments:JSON.stringify({action:"nod",summary:"Do not save"})});
     assert.equal(writes.length,0);
   }
+});
+
+Deno.test("each cast member has independent acting examples limited to supported cues", () => {
+  const rows = (text: string) => text.split("\n").filter(line => line.startsWith('["'))
+    .map(line => JSON.parse(line) as string[]);
+  for (const character of ["seraphina", "gothic_red", "demon_queen"] as const) {
+    const full = characterDirection(character, true, 0, ["blush"], ["fold_arms"]);
+    const examples = rows(full);
+    assert.equal(examples.length, character === "demon_queen" ? 32 : 30);
+    assert.equal(full.includes("60%"), character === "demon_queen");
+    assert.equal(full.includes("little sister"), character === "gothic_red");
+    assert.equal(full.includes("mischievous, affectionate"), character === "seraphina");
+    assert.ok(examples.every(([, , cue]) => !cue || /^(blush|fold_arms|blush \+ fold_arms)$/.test(cue)));
+    if (character === "demon_queen") {
+      assert.ok(examples.some(([, , cue]) => cue === "blush + fold_arms"));
+      assert.match(full, /stop|protective/);
+    }
+    const covered = new Set<string>();
+    for (let rotation = 0; rotation < 3; rotation++) {
+      const subset = rows(characterDirection(character, false, rotation, [], []));
+      assert.ok(subset.length >= 12 && subset.length <= 20);
+      assert.ok(subset.every(row => row.length === 2));
+      subset.forEach(([, line]) => covered.add(line));
+    }
+    assert.equal(covered.size, examples.length);
+  }
+});
+
+Deno.test("speech interrupts a pending gesture without restarting the old reply", () => {
+  assert.equal(configure(session).session.audio.input.turn_detection.interrupt_response, true);
+  const sent: any[] = [], received: any[] = [];
+  const b = bridge(session, x => sent.push(x), x => received.push(x));
+  const name = session.tools[0].name;
+  b.fromProvider({type:"response.function_call_arguments.done", name, call_id:"old", arguments:'{"action":"nod"}'});
+  b.fromProvider({type:"response.done", response:{output:[{type:"function_call"}]}});
+  b.fromProvider({type:"input_audio_buffer.speech_started"});
+  b.fromApp({toolResponse:{functionResponses:[{id:"old", name, response:{played:true}}]}});
+  assert.deepEqual(received[1].toolCallCancellation.ids, ["old"]);
+  assert.equal(received[2].voiceActivity.type, "ACTIVITY_START");
+  assert.ok(!sent.some(event => event.type === "response.create"));
+  b.fromProvider({type:"response.output_audio.delta", delta:"next"});
+  assert.equal(received.at(-1).serverContent.modelTurn.parts[0].inlineData.data, "next");
+});
+
+Deno.test("Fish repairs swapped face and gesture fields within the avatar's contextual capabilities", () => {
+  const ui: any[] = [];
+  const tool = { ...session.tools[0], parametersJsonSchema: {properties: {
+    expression: {enum:["smirk", "blush"]}, action: {enum:["tilt", "fold_arms"]},
+  }}};
+  const b = bridge({...session, character:"demon_queen", tools:[tool]}, () => {}, x => ui.push(x));
+  const cue = (args: object) => {
+    b.fromProvider({type:"response.function_call_arguments.done", name:tool.name,
+      call_id:String(ui.length), arguments:JSON.stringify(args)});
+    return ui.at(-1).toolCall.functionCalls[0].args;
+  };
+  assert.deepEqual(cue({action:"smirk"}), {expression:"smirk"});
+  assert.deepEqual(cue({action:"blush", expression:"fold_arms"}), {expression:"blush", action:"fold_arms"});
+  assert.deepEqual(cue({action:"staff_slam", expression:"smirk"}), {expression:"smirk"});
+  assert.deepEqual(cue({action:"tilt", expression:"blush"}), {expression:"blush", action:"tilt"});
 });

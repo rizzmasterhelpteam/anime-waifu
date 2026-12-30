@@ -4,7 +4,8 @@ import {readFileSync} from 'node:fs';
 import {transformSync} from 'esbuild';
 import vm from 'node:vm';
 
-const source = readFileSync(new URL('../../supabase/functions/_shared/voice-session.ts',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'').replace(/^export /gm,'') + '\nDeno.serve(req => voiceSession(req));';
+const dialogue = readFileSync(new URL('../../supabase/functions/_shared/character-dialogue.ts',import.meta.url),'utf8').replace(/^export /gm,'');
+const source = dialogue + '\n' + readFileSync(new URL('../../supabase/functions/_shared/voice-session.ts',import.meta.url),'utf8').replace(/^import[^\n]+\n/gm,'').replace(/^export /gm,'') + '\nDeno.serve(req => voiceSession(req));';
 const journalSource = readFileSync(new URL('../../supabase/functions/_shared/character-journal.ts',import.meta.url),'utf8').replace(/^export /gm,'');
 const journalMod = {};
 vm.runInNewContext(transformSync(journalSource,{loader:'ts',target:'es2022'}).code,journalMod);
@@ -19,7 +20,7 @@ async function start(overrides={},denied=false) {
   vm.runInNewContext(transformSync(source,{loader:'ts',target:'es2022'}).code,{
     crypto,Request,Response,Headers,TextDecoder,TextEncoder,URL,AbortSignal,
     buildJournalVoiceBlock:journalMod.buildJournalVoiceBlock,
-    GoogleGenAI:Provider,ActivityHandling:{},Behavior:{BLOCKING:'BLOCKING'},Modality:{},StartSensitivity:{},EndSensitivity:{},
+    GoogleGenAI:Provider,ActivityHandling:{START_OF_ACTIVITY_INTERRUPTS:"interrupt"},Behavior:{BLOCKING:'BLOCKING'},Modality:{},StartSensitivity:{},EndSensitivity:{},
     Deno:{serve:fn=>serve=fn,env:{get:()=> 'https://test.invalid'}},
     fetch:async (url,options)=>{
       if(url.endsWith('/auth/v1/user'))return Response.json({id:'signed-in'});
@@ -110,4 +111,25 @@ test('continuity follows memory and client capabilities, reconnects never consum
   const resumed=await start({journalReconnect:true});
   assert.equal(resumed.lookup.p_action,'resume');
   assert.match(resumed.config.systemInstruction,/Continue without greeting/);
+});
+
+test('Gemini receives just its own dialogue and playable cues on modern clients',async()=>{
+  for(const [character,name] of [['seraphina','Seraphina'],['gothic_red','Crimson'],['demon_queen','Riha']]){
+    const {config,status}=await start({character,reactionPoses:true,continuityVersion:1,memoryEnabled:false});
+    assert.equal(status,200);
+    assert.equal(config.realtimeInputConfig.activityHandling,'interrupt');
+    const prompt=config.systemInstruction;
+    assert.ok(prompt.includes('You are '+name));
+    assert.equal(prompt.includes('60%'),character==='demon_queen');
+    assert.equal(prompt.includes('configured form of address is "Big Brother"'),character==='gothic_red');
+    const examples=prompt.split('\n').filter(line=>line.startsWith('["')).map(line=>JSON.parse(line));
+    assert.ok(examples.length>=12 && examples.length<=20);
+    const cue=config.tools[0].functionDeclarations.find(tool=>tool.name==='perform_companion_cue');
+    const {action,expression}=cue.parametersJsonSchema.properties;
+    const allowed=new Set([...action.enum,...expression.enum]);
+    for(const [,,suggestion] of examples){
+      if(suggestion) assert.ok(suggestion.split(' + ').every(c=>allowed.has(c)),suggestion);
+    }
+    if(character==='demon_queen') assert.ok(action.enum.includes('fold_arms'));
+  }
 });

@@ -37,7 +37,7 @@ export function configure({ character, instructions, tools, continuity }: Sessio
     session: {
       type: "realtime",
       instructions: instructions + (continuity ? continuityPrompt : "") +
-        "\nCall request_avatar_motion for direct requests, since the app receives no transcript of the caller. After the tool result, continue speaking once without repeating the tool.",
+        "\nCall request_avatar_motion for direct requests, since the app receives no transcript of the caller. After the tool result, continue speaking once without repeating the tool.\nYour audio response goes straight into the listener’s ear. Begin with actual spoken words. Use plain dialogue only, with no text describing a sound, delivery or movement, even inside asterisks or brackets. Express the feeling through your voice and silent tools. Make a fresh reply to this caller, never a line from the examples.",
       output_modalities: ["audio"],
       tool_choice: "auto",
       tools: (continuity ? [...tools,recapTool] : tools).map(({ name, description, parametersJsonSchema }) => ({
@@ -52,7 +52,7 @@ export function configure({ character, instructions, tools, continuity }: Sessio
           turn_detection: {
             type: "semantic_vad",
             create_response: true,
-            interrupt_response: false,
+            interrupt_response: true,
           },
         },
         output: {
@@ -186,7 +186,7 @@ export function greetingPattern(line:string) {
   return (line.toLowerCase().match(/[a-z]+/g) ?? []).slice(0,9)
     .map(w=>greetingWords.has(w)?w:"…").join(" ").replace(/(… ){2,}/g,"… ").slice(0,84);
 }
-const directionOnly = /^\s*(?:\*|\[|\()?\s*(?:giggles?|chuckles?|blushes|laughs|sighs|winks|nods|pouts|smirks|tilts (?:her |my )?head)(?: softly| quietly| nervously)?\s*(?:\*|\]|\))?[.!…]*\s*$/i;
+const directionOnly = /^\s*(?:\*|\[|\()?\s*(?:(?:quiet|dry|wicked|soft|nervous|brief|low|playful|gentle),?\s+){0,3}(?:giggles?|chuckles?|blushes|laughs?|sighs|winks|nods|pouts|smirks|tilts (?:her |my )?head)(?: softly| quietly| nervously)?\s*(?:\*|\]|\))?[.!…]*\s*$/i;
 
 // Only translate the existing avatar protocol. Never proxy arbitrary OpenRouter events.
 export function bridge(
@@ -195,6 +195,12 @@ export function bridge(
   app: (event: object) => void,
   checkpoint?: (data: Record<string, unknown>) => unknown,
 ) {
+  // Fish can return a valid face in the action field (observed with smirk).
+  // Only remap cues the caller's own avatar schema permits.
+  const cue = session.tools.find(tool => tool.name === "perform_companion_cue");
+  const schema = cue?.parametersJsonSchema as {properties?: Record<string, {enum?: string[]}>} | undefined;
+  const faces = new Set(schema?.properties?.expression?.enum);
+  const actions = new Set(schema?.properties?.action?.enum);
   const pending = new Map<string, string>();
   const content = (serverContent: object) => app({ serverContent });
   let opening = true;
@@ -280,6 +286,14 @@ export function bridge(
       switch (event.type) {
         case "input_audio_buffer.speech_started":
           opening = greeting = false;
+          releaseCandidate(true);
+          // A delayed gesture acknowledgement must not restart an interrupted reply.
+          continueWhenReady = false;
+          if (pending.size) {
+            app({toolCallCancellation:{ids:[...pending.keys()]}});
+            pending.clear();
+          }
+          called = false;
           toolTurn = false;
           return app({ voiceActivity: { type: "ACTIVITY_START" } });
         case "input_audio_buffer.speech_stopped":
@@ -331,6 +345,15 @@ export function bridge(
             break;
           }
           if (name === "perform_companion_cue") {
+            if (faces.size && actions.size) {
+              const { expression, action } = args;
+              const face = faces.has(expression) ? expression : faces.has(action) ? action : undefined;
+              const gesture = actions.has(action) ? action : actions.has(expression) ? expression : undefined;
+              delete args.action;
+              delete args.expression;
+              if (face) args.expression = face;
+              if (gesture) args.action = gesture;
+            }
             const fields = extractFields(args);
             if (session.continuity !== false && (fields.mood || fields.summary)) checkpoint?.(fields);
             // Never put private recap data in an animation message.

@@ -9,12 +9,13 @@ async function endpointChecks(){
  let handler,providerConfig,authStatus=200,anonymous=false,quotaOK=true,key='server-test-key',calls=0,providerStatus;
  const logs=[];
  let memory = [];
- const source=read('supabase/functions/_shared/voice-session.ts').replace(/^import .*;\r?\n/gm,'').replace(/^export /gm,'') + '\nDeno.serve(req => voiceSession(req));';
+ const dialogue=read('supabase/functions/_shared/character-dialogue.ts').replace(/^export /gm,'');
+ const source=dialogue+'\n'+read('supabase/functions/_shared/voice-session.ts').replace(/^import .*;\r?\n/gm,'').replace(/^export /gm,'') + '\nDeno.serve(req => voiceSession(req));';
  const journalSrc=read('supabase/functions/_shared/character-journal.ts').replace(/^export /gm,'');
  const journalCtx={};vm.runInNewContext(transformSync(journalSrc,{loader:'ts',target:'es2022'}).code,journalCtx);
  const context={Response,Request,Headers,AbortSignal,TextDecoder,TextEncoder,Uint8Array,URL,crypto:require('node:crypto').webcrypto,Date,JSON,buildJournalVoiceBlock:journalCtx.buildJournalVoiceBlock,Modality:{AUDIO:'AUDIO'},
   Behavior:{NON_BLOCKING:'NON_BLOCKING',BLOCKING:'BLOCKING'},StartSensitivity:{START_SENSITIVITY_LOW:'START_SENSITIVITY_LOW'},EndSensitivity:{END_SENSITIVITY_LOW:'END_SENSITIVITY_LOW'},
-  ActivityHandling:{NO_INTERRUPTION:'NO_INTERRUPTION'},
+  ActivityHandling:{NO_INTERRUPTION:'NO_INTERRUPTION',START_OF_ACTIVITY_INTERRUPTS:'START_OF_ACTIVITY_INTERRUPTS'},
   Deno:{env:{get:n=>({SUPABASE_URL:'https://test.invalid',SUPABASE_ANON_KEY:'public',SUPABASE_SERVICE_ROLE_KEY:'private',GEMINI_API_KEY:key})[n]},serve:fn=>handler=fn},
   console:{info:line=>logs.push(JSON.parse(line))},
   fetch:async (url, options)=>{
