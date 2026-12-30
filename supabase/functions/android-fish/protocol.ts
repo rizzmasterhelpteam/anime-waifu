@@ -213,6 +213,7 @@ export function bridge(
   // The provider may announce a tool just before or just after the audio
   // transcript. Buffer only an exact potential holding phrase, never normal audio.
   const holdingLine = /^(?:(?:please|just|okay|sure)[, ]+)?(?:(?:wait|give me|hold on|hang on|bear with me)(?: for)?(?: just)?\s+)?(?:a|one|1)\s+(?:quick |little |brief )?(?:sec(?:ond)?|moment)(?:,?\s+(?:please|here|there|while I check))?[.!…]*$/i;
+  const toolProgress = /^(?:almost done(?: here)?[,!.…]*\s+)?(?:thanks|thank you) for (?:waiting|your patience)[.!…]*$|^almost done(?: here)?[,!.…]*$/i;
   const shortWait = /^(?:please )?(?:hold on|hang on|just a bit|please wait|let me check(?: that)?)(?:,? please)?[.!…]*$/i;
   let candidate = "";
   let queued: string[] = [];
@@ -259,7 +260,9 @@ export function bridge(
             content: [{
               type: "input_text",
               text:
-                (session.unresolved ? "Stay guarded about the outstanding disagreement without bringing it up. " : "") +
+                (session.unresolved ? "Stay guarded about the outstanding disagreement without bringing it up. " :
+                  session.character === "gothic_red" ? "Sound absolutely thrilled to hear from me! One quick, bright burst of excitement with a big jump in pitch. " :
+                  session.character === "demon_queen" ? "Challenge me in a commanding, mockingly superior voice. Put a sharp sarcastic bite on the last word. " : "") +
                 "Open this new call immediately in English with one fresh line guided by the current context. No tools, journal story, job update or preamble for this first line. Focus on the listener. Leave space for my reply.",
             }],
           },
@@ -317,7 +320,7 @@ export function bridge(
             return;
           }
           if (greeting) firstLine = (firstLine+line).slice(0,200);
-          if ((toolTurn || !spoke) && (holdingLine.test(line.trim()) || shortWait.test(line.trim()))) {
+          if ((toolTurn || !spoke) && (holdingLine.test(line.trim()) || shortWait.test(line.trim()) || toolProgress.test(line.trim()))) {
             candidate = line;
             return;
           }

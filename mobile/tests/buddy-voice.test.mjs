@@ -121,6 +121,9 @@ test('Gemini receives just its own dialogue and playable cues on modern clients'
     const prompt=config.systemInstruction;
     assert.ok(prompt.includes('You are '+name));
     assert.equal(prompt.includes('60%'),character==='demon_queen');
+    assert.equal(prompt.includes('wildly excited little sister'),character==='gothic_red');
+    assert.equal(prompt.includes('audibly sarcastic'),character==='demon_queen');
+    assert.equal(prompt.includes('Keep greetings and ordinary replies conversational'),character==='seraphina');
     assert.equal(prompt.includes('configured form of address is "Big Brother"'),character==='gothic_red');
     const examples=prompt.split('\n').filter(line=>line.startsWith('["')).map(line=>JSON.parse(line));
     assert.ok(examples.length>=12 && examples.length<=20);

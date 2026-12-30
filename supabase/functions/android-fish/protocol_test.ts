@@ -113,13 +113,13 @@ Deno.test("same user gets Fish only with supported version and explicit model", 
       }
       throw Error("Unexpected call");
     };
-    const start = (androidVersionCode: unknown, liveModel = fishModel, memory = false) =>
+    const start = (androidVersionCode: unknown, liveModel = fishModel, memory = false, character = "seraphina") =>
       voiceSession(
         new Request("https://example.invalid", {
           method: "POST",
           headers: { Authorization: "Bearer test" },
           body: JSON.stringify({
-            character: "seraphina",
+            character,
             liveModel,
             memoryEnabled: memory, memoryNotes:true,
             memoryVersion: 2,
@@ -146,6 +146,16 @@ Deno.test("same user gets Fish only with supported version and explicit model", 
     assert.match(fresh.instructions,/Picked Kyoto/);
     assert.match(fresh.instructions,/guarded tone/);
     assert.doesNotMatch(JSON.stringify(configure(fresh)),/private-revision/);
+    for (const character of ["gothic_red", "demon_queen"]) {
+      const normal = await (await start(4,fishModel,false,character)).json();
+      const { instructions } = configure(normal).session;
+      assert.doesNotMatch(instructions, /understated warmth|relaxed welcome|practical help or a request to quiet down/);
+      assert.equal(instructions.includes("wildly excited little sister"), character === "gothic_red");
+      assert.equal(instructions.includes("audibly sarcastic"), character === "demon_queen");
+      const guarded = await (await start(4,fishModel,true,character)).json();
+      assert.match(guarded.instructions,/guarded tone/);
+      assert.doesNotMatch(guarded.instructions,/Burst in as if|Open on the punchline/);
+    }
   } finally {
     globalThis.fetch = savedFetch;
     vars.forEach((k, i) =>
@@ -185,7 +195,7 @@ Deno.test("Fish holding audio is skipped only on the tool segment, preserving th
   const b = bridge(session, x=>sent.push(x), x=>received.push(x));
   const name = "perform_companion_cue";
   b.fromProvider({type:"response.function_call_arguments.done",name,call_id:"t",arguments:'{"action":"nod"}'});
-  for (const delta of ["One sec, please. ","Hang on just a moment. ","Hold on. ","Just give me a second."]) {
+  for (const delta of ["One sec, please. ","Hang on just a moment. ","Hold on. ","Just give me a second.", "Almost done here, thanks for waiting. ", "Almost done here, ", "thanks for waiting. "]) {
     b.fromProvider({type:"response.output_audio_transcript.delta",delta});
     b.fromProvider({type:"response.output_audio.delta",delta:"filler"});
   }
@@ -422,4 +432,18 @@ Deno.test("Fish repairs swapped face and gesture fields within the avatar's cont
   assert.deepEqual(cue({action:"blush", expression:"fold_arms"}), {expression:"blush", action:"fold_arms"});
   assert.deepEqual(cue({action:"staff_slam", expression:"smirk"}), {expression:"smirk"});
   assert.deepEqual(cue({action:"tilt", expression:"blush"}), {expression:"blush", action:"tilt"});
+});
+
+Deno.test("Fish first line has the right performance even with no memories and yields to unresolved issues", () => {
+  for (const character of ["seraphina","gothic_red","demon_queen"]) {
+    for (const unresolved of [true,false]) {
+      const out:any[] = [];
+      const b = bridge({...session,character,unresolved}, frame => out.push(frame), () => {});
+      b.fromApp({clientContent:{turnComplete:true}});
+      const message = out[0].item.content[0].text;
+      assert.equal(message.includes("absolutely thrilled"), !unresolved && character === "gothic_red");
+      assert.equal(message.includes("mockingly superior"), !unresolved && character === "demon_queen");
+      assert.equal(message.includes("Stay guarded"),unresolved);
+    }
+  }
 });
