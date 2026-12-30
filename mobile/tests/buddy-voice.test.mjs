@@ -24,9 +24,9 @@ async function start(overrides={},denied=false,style) {
     Deno:{serve:fn=>serve=fn,env:{get:()=> 'https://test.invalid'}},
     fetch:async (url,options)=>{
       if(url.endsWith('/auth/v1/user'))return Response.json({id:'signed-in',user_metadata:{buddy_language_style:style}});
-      if(url.endsWith('/android_voice_access')){
+      if(url.endsWith('/android_start_voice')){
         assert.equal(JSON.parse(options.body).p_user_id,'signed-in');
-        return Response.json({active:true,expiresAt:new Date(Date.now()+3600000).toISOString(),remainingSeconds:60});
+        return Response.json({allowed:true});
       }
       if(url.endsWith('/consume_companion_voice_quota'))return Response.json({allowed:true});
       if(url.endsWith('/buddy_memory')){

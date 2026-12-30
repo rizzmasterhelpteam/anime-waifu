@@ -30,11 +30,14 @@ module.exports = function lookupTitle(req, res) {
   const params = new URL(req.url, "http://localhost").searchParams;
   const title = params.get("title") || "";
   const category = params.get("category") || "";
-  const key = normalize(title);
-  if (!key || title.length > 120 || (category && !Object.hasOwn(catalog, category))) {
+  const key = title.length <= 120 ? normalize(title) : "";
+  if (!key || (category && !Object.hasOwn(catalog, category))) {
     res.statusCode = 400;
     return res.end(JSON.stringify({ status: "invalid" }));
   }
+  // Briefly reuse a negative answer on the device without caching arbitrary
+  // search terms across users. Only successful titles go into the CDN.
+  res.setHeader("Cache-Control", "private, max-age=60");
   if (key === "avatar" && !category) {
     return res.end(JSON.stringify({ status: "ambiguous", categories: ["movie", "anime"] }));
   }
@@ -47,7 +50,7 @@ module.exports = function lookupTitle(req, res) {
   if (!entry) return res.end(JSON.stringify({ status: "missing" }));
 
   const { title: canonical, premise, reference, theory, joke, plot } = entry;
-  res.setHeader("Cache-Control", "public, max-age=300, s-maxage=3600");
+  res.setHeader("Cache-Control", "public, max-age=300, s-maxage=3600, stale-while-revalidate=600");
   return res.end(JSON.stringify({
     status: "found", title: canonical, category: kind, premise, reference, theory, joke,
     ...(params.get("spoilers") === "true" ? { plot } : {}),
