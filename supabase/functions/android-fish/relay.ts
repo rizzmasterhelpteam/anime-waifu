@@ -70,6 +70,7 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
   let saving = Promise.resolve();
   let recap: ReturnType<typeof recapOnClose> | undefined;
   let unresolved = false;
+  let feelings: Record<string,number> | undefined;
   function track(write: Promise<void>) {
     pendingWrites.set(proof,write);
     void write.finally(() => {
@@ -125,7 +126,7 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
     }).catch(() => {});
     const flush = (async () => {
       try {
-        if (code === 1000 && ready && upstream?.readyState === WebSocketClient.OPEN) {
+        if ((code === 1000 || stage === "client_timeout") && ready && upstream?.readyState === WebSocketClient.OPEN) {
           await recap?.close();
         }
       } finally {
@@ -167,7 +168,7 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
         ready = true;
         clearTimeout(handshake);
         lastInput = Date.now();
-        send({ setupComplete: {}, journalOpening, openingMood, unresolved, fishProof: proof });
+        send({ setupComplete: {}, journalOpening, openingMood, unresolved, feelings, fishProof: proof });
       }
       send({
         buddyBalance: {
@@ -218,6 +219,7 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
     const session = await result.json();
     user = session.userId;
     unresolved = session.unresolved === true;
+    feelings = session.feelings;
     if (closed) return;
     // Route through the same authenticated endpoint as Gemini. Existing Fish clients
     // can participate without understanding new private fields on a gesture.
@@ -235,12 +237,16 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
       const mood = ["neutral","warm","excited","proud","annoyed","concerned","shy"].includes(String(data.mood)) ? data.mood : undefined;
       const note = final && typeof data.note === "string"
         ? Array.from(data.note.trim()).slice(0,160).join("") : undefined;
-      if (!summary && !mood && !note) return false;
+      const openingPattern = typeof data.openingPattern === "string" ? data.openingPattern.slice(0,84) : undefined;
+      const takeaway = summary && typeof data.takeaway === "string" ? Array.from(data.takeaway).slice(0,160).join("") : undefined;
+      const secondary = mood && typeof data.secondary === "string" ? data.secondary.slice(0,16) : undefined;
+      const importance = summary && typeof data.importance === "string" ? data.importance.slice(0,12) : undefined;
+      if (!summary && !mood && !note && !openingPattern) return false;
       const reason = mood === "annoyed" && data.cause === "disagreement" && typeof data.reason === "string"
         ? Array.from(data.reason.trim()).slice(0,160).join("") : undefined;
       const payload = JSON.stringify({ action:"memory",operation:"checkpoint",
-        character,payload:{summary,mood,reason,note,revision:session.memoryRevision,cause:mood && typeof data.cause==="string" ? data.cause.slice(0,24) : undefined,callId} });
-      if (payload.length > 2048) return false;
+        character,payload:{summary,mood,secondary,takeaway,importance,openingPattern,reason,note,revision:session.memoryRevision,cause:mood && typeof data.cause==="string" ? data.cause.slice(0,24) : undefined,callId} });
+      if (payload.length > 4096) return false;
       if (summary) recap?.summarized();
       if (payload === last) return true;
       last = payload;
@@ -255,11 +261,12 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
             const result = await res.json();
             if (result.conflict) return; // the owner edited or deleted memory
             if (!res.ok || result.saved !== true) break;
-            if (typeof result.unresolved === "boolean" && result.unresolved !== unresolved) {
+            if (typeof result.unresolved === "boolean" && (result.feelings || result.unresolved !== unresolved)) {
               unresolved = result.unresolved;
-              send({unresolved});
+              feelings = result.feelings ?? feelings;
+              send({unresolved,feelings});
             }
-            console.info(JSON.stringify({event:"voice_checkpoint_saved",summary:!!summary,mood:!!mood,note:!!note,final}));
+            console.info(JSON.stringify({event:"voice_checkpoint_saved",summary:!!summary,mood:!!mood,note:!!note,pattern:!!openingPattern,final}));
             return;
           } catch { /* Retry one transient failure with the same call key. */ }
         }

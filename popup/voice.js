@@ -139,6 +139,9 @@
    if (contextual) return contextual;
    if (feeling === "concern") return {action:"lean_in",expression:"thinking"};
    if (feeling === "smile") return {action:"nod",expression:character==="demon_queen"?"proud":"smile"};
+   if (c.feelings?.embarrassment > 50) return {expression:"shy"};
+   if (c.feelings?.sadness > 48) return {expression:"thinking"};
+   if (c.feelings?.excitement > 72) return {expression:character==="demon_queen"?"proud":"smile"};
    // Vary the response to a question, an explanation, or a short remark.
    const input = (c.transcript || c.interimTranscript || "").trim();
    if (/[?？]$|^(?:how|what|why|where|when|who|can|could|do|is|are)\b/i.test(input))
@@ -956,12 +959,19 @@
    if (update?.resumable && typeof update.newHandle === "string" &&
        update.newHandle.length <= 900 && update.newHandle) s.handle = update.newHandle;
    if (typeof data.unresolved === "boolean") c.unresolved = data.unresolved;
+   if (data.feelings || (data.setupComplete && s.feelings)) {
+     c.feelings = data.feelings ?? s.feelings;
+     if (chrome.runtime.id === "android-assistant") {
+       deliver(s,"WAIFU_AI_ACTION",{actingState:c.feelings,unresolved:c.unresolved}).catch(()=>{});
+     }
+   }
    if (data.setupComplete && !c.ready) {
      clearTimeout(c.handshakeTimer);
      c.ready = true;
      c.readyAt = Date.now();
      s.leaseRetry = false;
      if (c.fish && !s.hasConnected && data.journalOpening?.entryDate) s.pendingJournalOpening = data.journalOpening;
+     c.captureGreeting = !c.fish && !!s.memoryRevision && !s.hasConnected;
      c.openingMood = data.openingMood ?? s.openingMood;
      c.unresolved = data.unresolved ?? s.unresolved ?? false;
      if (!s.hasConnected) {
@@ -1041,10 +1051,17 @@
      // Persist alongside an existing gesture without delaying playback or asking for another reply.
      if (!c.fish && tool.name === "perform_companion_cue" && (tool.args?.mood || tool.args?.summary) && !c.checkpointUsed) {
        c.checkpointUsed = true;
-       const {mood,cause,summary,reason} = tool.args;
+       const {mood,cause,summary,reason,importance,takeaway,secondary} = tool.args;
        if (cause === "reconciliation") c.unresolved = false;
        else if (cause === "disagreement" && mood === "annoyed") c.unresolved = true;
-       message(s, "WAIFU_SAVE_MEMORY_NOTE", {tool:"checkpoint",args:{mood,cause,summary,reason}}).catch(() => {});
+       message(s, "WAIFU_SAVE_MEMORY_NOTE", {tool:"checkpoint",args:{mood,cause,summary,reason,importance,takeaway,secondary,revision:s.memoryRevision}})
+         .then(result=>{
+           if (result?.feelings && session===s && s.connection===c && chrome.runtime.id==="android-assistant") {
+             c.feelings=result.feelings;
+             c.unresolved=result.unresolved;
+             return deliver(s,"WAIFU_AI_ACTION",{actingState:c.feelings,unresolved:c.unresolved});
+           }
+         }).catch(() => {});
        const {action,expression} = tool.args;
        tool.args = {action,expression};
      }
@@ -1088,6 +1105,14 @@
        c.turnCompleted = true;
        c.pendingSpokenCheck = { transcript: c.outputTranscript, completed: true };
        tryConfirmJournalHeard(s, c);
+     }
+     if (c.captureGreeting && c.outputTranscript) {
+       c.captureGreeting = false;
+       if (!c.transcript) {
+         const common = /^(hi|hey|hello|welcome|back|morning|evening|night|good|you|are|how|is|your|day|again|there|bestie|big|brother|puny|mortal|tell|me|so|hmph|oh|what|shall|we|well|look|who|the|i|was|a|thinking|about|ready|for)$/;
+         const openingPattern=(c.outputTranscript.toLowerCase().match(/[a-z]+/g)||[]).slice(0,9).map(w=>common.test(w)?w:"…").join(" ");
+         if (/[a-z]/.test(openingPattern)) message(s,"WAIFU_SAVE_MEMORY_NOTE",{tool:"checkpoint",args:{openingPattern,revision:s.memoryRevision}}).catch(()=>{});
+       }
      }
      c.commitFallback?.();
      c.outputTranscript = "";
@@ -1234,6 +1259,8 @@
      s.model = ticket.model;
      s.openingMood = ticket.openingMood;
      s.unresolved = ticket.unresolved;
+     s.feelings = ticket.feelings;
+     s.memoryRevision = ticket.memoryRevision;
      if (!s.hasConnected && !renewal && ticket.journalOpening?.entryDate) {
        s.pendingJournalOpening = ticket.journalOpening;
      }

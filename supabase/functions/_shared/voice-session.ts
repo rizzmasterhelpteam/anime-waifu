@@ -31,7 +31,32 @@ const openingDirection = {
   gothic_red: "Catch your older sibling's attention with a lively little challenge or a warm, excited welcome. Skip work, sewing and vague promises of something to tell them.",
   demon_queen: "A proud devil with a dry sense of humor. Make it sound like a rare concession to a mortal. No court business, flowers, garden or reports about yourself."
 };
+// Weighted defaults only for unprompted conversation. They never override
+// the caller, a pending repair or a real follow-up.
+function topicDirection(roll: number) {
+  const choices: [number,string][] = [
+    [25,"Pick up a small detail of the caller's interests."],
+    [45,"Play off the caller's last remark with original friendly banter."],
+    [60,"Try a fresh ordinary observation unrelated to your occupation."],
+    [75,"If timely, return to a real shared moment or due follow-up."],
+    [85,"Offer one short off-duty personal anecdote."],
+    [90,"Leave room for how the caller feels without guessing."],
+    [95,"Try a playful hypothetical or a tiny word game."],
+    [100,"Mention one genuinely new journal detail only if relevant."]
+  ];
+  return choices.find(([upper])=>roll<upper)?.[1] ?? choices[0][1];
+}
+const acting = {
+  seraphina:"Quiet wit and warmth. When hurt, pause and grow more reserved. Accept repair with an easy exhale, then soften. Bring back a mutual joke only when invited by context.",
+  gothic_red:"Lively sibling affection. Show disappointment with a smaller, slower voice. Reassurance helps quickly. Joy and a lingering pout can coexist. Keep sibling jokes platonic.",
+  demon_queen:"Pride masks delight. A compliment may earn a tiny amused breath before a dry reply. When hurt use cool, clipped restraint. Accept repair immediately but let formality soften gradually. Recall a fair rematch, never hold a mistake over them."
+};
+const memoryDirection = `The feelings scores are private acting directions from 0 to 100. Combine two strongest relevant feelings with the current situation. Energy influences pace and pauses, embarrassment softens volume, curiosity invites exploration, sadness softens timing, confidence shapes emphasis. Familiarity permits callbacks only with actual evidence. Don't read out numbers. An instant gesture changes neither identity nor memory. Stop performing tension on repair. Avoid repeating opening patterns, recent topics, catchphrases, jokes and stories unless the user returns to them. A topic is history, never proof of a current conflict. A due follow-up takes priority over a generic welcome. Ask once, never assume it happened. If the user changes a fact, search and replace the old note by its exact id and previous text. Complete a follow-up by changing its kind to personal. A future dueDate is not proof of consent to notify. Save meaningful promises, challenges or inside jokes as moment. Never repeat a private dispute in notes, topics, summary or takeaway. Use importance high for lasting milestones, critical only for important explicit preferences. When summarizing, add a separate short takeaway for future recall only if useful. Never announce saves, tool results or stage directions.`;
+
 const continuityFields = {
+  secondary:{type:"string",enum:["warm","excited","annoyed","shy","proud","concerned","sad","curious"],description:"Optional simultaneous second feeling."},
+  takeaway:{type:"string",description:"One useful lasting fact or next step, under 160 characters."},
+  importance:{type:"string",enum:["low","normal","high","critical"]},
   mood:{type:"string",enum:["neutral","warm","excited","proud","annoyed","concerned","shy"],description:"Your changed, lasting fictional mood only. Use neutral on repair."},
   reason:{type:"string",description:"Only for a genuine disagreement. Up to 160 characters on the issue still open, without sensitive details, quotes or assumptions."},
   cause:{type:"string",enum:["banter","success","setback","surprise","kindness","disagreement","reconciliation"]},
@@ -101,6 +126,7 @@ type FishStart = (session: {
   openingMood?: string;
   continuity: boolean;
   memoryRevision?: string;
+  feelings?: Record<string,number>;
   unresolved?: boolean;
 }) => Response;
 
@@ -245,6 +271,8 @@ export async function voiceSession(req: Request, fish?: FishStart) {
     let openingMood: string | undefined;
     let memoryRevision: string | undefined;
     let unresolved = false;
+    let feelings: Record<string,number> | undefined;
+    let followUp = false;
     let memoryContext = "";
     let canRecall = false;
     if (scoped) {
@@ -261,6 +289,13 @@ export async function voiceSession(req: Request, fish?: FishStart) {
           if (canRecall) {
             memoryRevision = context.revision;
             delete context.revision;
+            feelings = context.feelings;
+            followUp = !!context.openingId;
+            if (!fish) {
+              context.recent = context.recent?.slice(0,3);
+              context.avoidOpenings = context.avoidOpenings?.slice(0,5);
+              context.recentTopics = context.recentTopics?.slice(0,4);
+            }
             unresolved = context.emotion?.unresolved === true;
             if (openings[context.opening]) opening = context.opening;
             if (context.emotion?.intensity > 0.3) openingMood = context.emotion.mood;
@@ -366,6 +401,10 @@ For a missing personal detail, first search_memory using distinctive keywords. U
             ? "Begin in your current guarded tone. No cheerful reset, accusation or recital of the dispute."
             : openingDirection[character] + " " + openings[opening]),
         continuity ? "Privately include mood and cause in perform_companion_cue when your underlying emotion changes. For actual unresolved friction use mood annoyed, cause disagreement and a short safe reason. A performed expression or banter is temporary. Until resolved, keep a trace of tension even when changing subjects. Seraphina is restrained but caring, Crimson gets quieter and less bubbly, Riha becomes curt and formal. Stay helpful, do not nag or withhold affection. When the user makes amends, clarifies or says to drop it, immediately send mood neutral and cause reconciliation, then let your tone recover. Never put the disagreement itself in ordinary notes or summaries. The reason is stored separately so it can be removed. Include summary in a relevant cue as soon as a concrete topic or decision emerges, then on changes, without waiting for goodbye. Replace this call's earlier summary with a concise synthesis of our shared experience and unresolved thread. No transcript, sensitive or third-party details, guessed user feelings, duplicates of profile notes, or anything they asked to forget. Omit it in routine turns." : "",
+        acting[character],
+        canRecall ? memoryDirection : "",
+        !reconnect && !unresolved && followUp ? "An unfinished activity is due. Ask about that once if still appropriate." : "",
+        "If initiating a topic later, when nothing is pending and the user has no topic, consider this once. " + topicDirection(Math.random()*100),
         instructions,
         avatarCues ? "You speak through a visible 2D avatar. For a dramatic reaction, call perform_companion_cue once just before speaking, timed to the emotional peak. " + dramaticCues[character] + " For quieter moments, use a subtle expression or gesture when useful. Never narrate a gesture or read stage directions." : "",
         requestInstructions, greetingTime, reminderInstructions,
@@ -406,7 +445,9 @@ For a missing personal detail, first search_memory using distinctive keywords. U
             type: "object",
             properties: { note: { type: "string", description: `One paragraph, up to ${canRecall ? 320 : 160} characters.` },
               ...(canRecall ? {
-                kind: {type:"string",enum:["shared","personal","follow_up"]},
+                kind: {type:"string",enum:["shared","personal","follow_up","moment"]},
+                importance:{type:"string",enum:["low","normal","high","critical"]},
+                dueDate:{type:"string",description:"YYYY-MM-DD for a follow-up on a specific day only"},
                 id: {type:"string",description:"Existing note id for an update only"},
                 previous: {type:"string",description:"Exact old note for an update only"}
               } : {}) },
@@ -448,7 +489,7 @@ For a missing personal detail, first search_memory using distinctive keywords. U
     };
     // Only the authenticated Android socket can supply this server-side callback.
     if (fish) return fish({userId:user.id, character, instructions:config.systemInstruction,
-      tools:config.tools?.[0].functionDeclarations ?? [], journalOpening,openingMood,continuity,memoryRevision,unresolved});
+      tools:config.tools?.[0].functionDeclarations ?? [], journalOpening,openingMood,continuity,memoryRevision,unresolved,feelings});
     const now = Date.now();
     const expiresAt = new Date(now + 600000).toISOString();
     const newSessionExpiresAt = new Date(now + 60000).toISOString();
@@ -471,7 +512,7 @@ For a missing personal detail, first search_memory using distinctive keywords. U
       const [entry]=await ticket.json();
       return json({token:entry.token,relayUrl,model,expiresAt,newSessionExpiresAt:entry.expires_at,character});
     }
-    return json({ token: token.name, model, expiresAt, newSessionExpiresAt, character, openingMood, unresolved, ...(journalOpening ? { journalOpening } : {}) });
+    return json({ token: token.name, model, expiresAt, newSessionExpiresAt, character, openingMood, unresolved, feelings, memoryRevision, ...(journalOpening ? { journalOpening } : {}) });
   } catch (error) {
     if (stage === "auth") return failure(503, "AUTH_UNAVAILABLE", "Sign-in service is temporarily unavailable.");
     if (stage === "quota") return failure(503, "QUOTA_UNAVAILABLE", "Voice limits could not be checked. Try again shortly.");

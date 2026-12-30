@@ -115,6 +115,9 @@ function Application() {
     [voiceConnected, setVoiceConnected] = useState(false);
   const [authMode, setAuthMode] = useState("signin"),
     [showPassword, setShowPassword] = useState(false);
+  const [privateNext,setPrivateNext] = useState(false);
+  const [noteQuery,setNoteQuery] = useState("");
+  const [noteLimit,setNoteLimit] = useState(30);
   const [memory, setMemory] = useState([]);
   const [legacyNotes, setLegacyNotes] = useState(null);
   const [editingNote, setEditingNote] = useState(null);
@@ -653,6 +656,19 @@ function Application() {
     setEditingNote(null);
     navigate("memory");
   }
+  async function clearRecent() {
+    if (!session || !confirm("Clear recent call summaries and greeting history for all characters? Saved notes, archived memories and moods will stay.")) return;
+    await task(async () => {
+      const result=await api("android-access",{action:"memory",operation:"clear_recent",character:character.id,payload:{confirm:true}});
+      if(!result.cleared) throw Error("Could not clear recent calls. Try again.");
+      invalidateRecall();
+      await openNotes();
+      notify("Recent calls cleared.");
+    });
+  }
+  const matchingNotes = memory.map((item,index)=>({...item,index})).filter(item=>
+    item.note.trim() && [item.note,item.scope==="shared"?"All characters":characterById(item.scope).name]
+      .join(" ").toLowerCase().includes(noteQuery.trim().toLowerCase()));
   async function clearMemories() {
     if (!session || !confirm("Delete all saved notes, call summaries and character moods for this account? This cannot be undone. Reminders will stay.")) return;
     await task(async () => {
@@ -673,7 +689,7 @@ function Application() {
           action:"memory",operation:replacement === null ? "delete" : "edit",
           character:character.id,payload:{id,previous:note,note:replacement}
         });
-        if (result.invalid || result.duplicate) throw Error("Use a unique note of up to 320 characters.");
+        if (result.invalid || result.duplicate) throw Error(`Use a unique note of up to ${memory[index].unresolved ? 160 : 320} characters.`);
         await openNotes();
         notify(result.conflict ? "This note changed. Review it and try again." :
           result.deleted ? "Note deleted." : result.saved ? "Note updated." : "Please try again.");
@@ -965,6 +981,7 @@ function Application() {
           character={character}
           settings={{
             ...settings,
+            privateNext, consumePrivate:()=>setPrivateNext(false),
             onBehavior: (behavior) => changeSettings({ behavior }),
           }}
           onBack={() => navigate("characters")}
@@ -1013,9 +1030,11 @@ function Application() {
               value={settings.memory}
               onChange={() => changeSettings({ memory: !settings.memory })}
             />
+            {settings.memory && <Toggle label="Keep next voice call out of memory"
+              value={privateNext} onChange={()=>setPrivateNext(v=>!v)} />}
             <Row
               label="Saved memories"
-              onClick={() => task(openNotes)}
+              onClick={() => {setNoteLimit(30);setNoteQuery("");task(openNotes);}}
             />
             <Row label="Reminders & notifications" value={settings.reminders?.enabled?"On":"Off"} onClick={()=>navigate("reminders")} />
             <Row
@@ -1178,10 +1197,15 @@ function Application() {
                 : "Conversation memory is off. You can still edit or delete saved notes."}
             </p>
             {!memory.some(item => item.note.trim()) && <p>No notes saved yet.</p>}
+            {memory.length>0 && <input type="search" aria-label="Search saved memories" placeholder="Search notes or a character" value={noteQuery}
+              onChange={e=>{setNoteQuery(e.target.value);setNoteLimit(30);setEditingNote(null);}} />}
+            {noteQuery && !matchingNotes.length && <p>No matching memories.</p>}
+            {legacyNotes === null && memory.some(item=>item.summary) &&
+              <button className="text-button" disabled={busy} onClick={clearRecent}>Clear recent calls</button>}
             {legacyNotes === null && <button className="text-button" disabled={busy} onClick={clearMemories}>Clear all memories</button>}
-            {memory.map(({note, scope, follow_up, summary, unresolved, id}, index) => note.trim() && (
+            {matchingNotes.slice(0,noteLimit).map(({note, scope, follow_up, summary, unresolved, archive, moment, dueDate, id, index}) => (
               <article className="memory-note" key={id || index}>
-                <small>{scope === "shared" ? "All characters" : characterById(scope).name}{unresolved ? " · Still on her mind" : summary ? " · Call summary" : follow_up ? " · Follow-up" : ""}</small>
+                <small>{scope === "shared" ? "All characters" : characterById(scope).name}{unresolved ? " · Still on her mind" : summary ? " · Call summary" : archive ? " · Archive" : moment ? " · Shared moment" : follow_up ? " · Follow-up" + (dueDate ? " · "+dueDate : "") : ""}</small>
                 {editingNote?.index === index ? (
                   <>
                     <textarea
@@ -1207,6 +1231,7 @@ function Application() {
                 )}
               </article>
             ))}
+            {matchingNotes.length>noteLimit && <button className="text-button" onClick={()=>setNoteLimit(n=>n+30)}>Show more memories</button>}
           </div>
         </section>
       )}

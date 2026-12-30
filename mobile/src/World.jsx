@@ -38,6 +38,7 @@ export default function World({
   const timers = useRef(new Set()),
     walkingFrame = useRef(0),
     activityGeneration = useRef(0),
+    privateCall = useRef(false),
     call = useRef(null),
     checkout = useRef(false),
     backgroundVoice = useRef(false),
@@ -552,10 +553,14 @@ export default function World({
     a.setConversationMode(voiceActive);
     if (voiceActive && character.id === "demon_queen") a.reactionPlayer?.loadMotion("staff_slam");
     a.reducedMotion = { matches: false };
-    setVoiceSettings(character.id, settings.memory);
+    setVoiceSettings(character.id, settings.memory && !privateCall.current);
     const applyCue = async (msg) => {
         if (msg.character && msg.character !== character.id)
           return { ok: false };
+        if (msg.actingState) {
+          a.setActingState(msg.actingState,msg.unresolved);
+          return {ok:true};
+        }
         if (msg.waitingForReply) {
           if (isAndroid && settings.floating && document.hidden)
             Native.floatingSignal({state:"thinking"}).catch(() => {});
@@ -732,6 +737,9 @@ export default function World({
       return;
     }
     stopActivity();
+    privateCall.current = Boolean(settings.privateNext && settings.memory);
+    if (privateCall.current) settings.consumePrivate?.();
+    setVoiceSettings(character.id,settings.memory && !privateCall.current);
     call.current = crypto.randomUUID();
     setVoice({ state: "starting" });
     voiceCommand("start", character.id, call.current);
@@ -761,7 +769,7 @@ export default function World({
             {voiceLimitReached
               ? "Voice time is used up."
               : warnTime ? (access.remainingSeconds <= 60 ? "1 minute left" : "5 minutes or less left")
-              : voice.state === "on" ? "Connected" : voice.notice || "Connecting…"}
+              : voice.state === "on" ? (privateCall.current ? "Memory off" : "Connected") : voice.notice || "Connecting…"}
           </div>
         )}
       </header>

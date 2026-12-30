@@ -128,7 +128,7 @@ Deno.serve(async req=>{
     }
     if(input.action==='memory'){
       const {operation,character,payload}=input;
-      if(!['list','edit','delete','save','forget','search','checkpoint','clear'].includes(operation) ||
+      if(!['list','edit','delete','save','forget','search','checkpoint','clear','clear_recent'].includes(operation) ||
          !['seraphina','gothic_red','demon_queen'].includes(character))
         return json({error:'Invalid memory request.'},400);
       const result=await db.rpc('buddy_memory',{

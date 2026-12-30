@@ -117,7 +117,9 @@ Deno.serve(async (request) => {
   const ai = new GoogleGenAI({ apiKey });
   const summary: Record<string, unknown>[] = [];
 
-  for (const character of selectedCharacters) {
+  // Characters are independent. Keep each character's missing dates sequential.
+  const deadline = Date.now() + 115000;
+  await Promise.all(selectedCharacters.map(async (character) => {
     const stateRes = await db
       .from("buddy_journal_state")
       .select("last_valid_entry_date")
@@ -125,7 +127,7 @@ Deno.serve(async (request) => {
       .maybeSingle();
     if (stateRes.error) {
       summary.push({ character, status: "failed", reason: "state_unavailable" });
-      continue;
+      return;
     }
 
     let datesToRun: string[] = [requestedTarget];
@@ -136,6 +138,10 @@ Deno.serve(async (request) => {
     }
 
     for (const targetDate of datesToRun) {
+      if (Date.now() + 10000 > deadline) {
+        summary.push({ character, targetDate, status: "deferred" });
+        break;
+      }
       const ctxRes = await db.rpc("buddy_journal_context", {
         p_character: character,
         p_target_date: targetDate,
@@ -169,6 +175,9 @@ Deno.serve(async (request) => {
 
       // Retry once with explicit validation feedback if the first output has schema/continuity issues.
       for (let attempt = 1; attempt <= 2; attempt++) {
+        if (attempt > 1) await new Promise(resolve => setTimeout(resolve, 1200 + Math.random()*1800));
+        const remaining = deadline - Date.now();
+        if (remaining < 8000) break;
         attemptsUsed = attempt;
         try {
           const prompt = buildGenerationPrompt(ctx, rejectionHint);
@@ -180,7 +189,7 @@ Deno.serve(async (request) => {
             model,
             contents: prompt.contents,
             config: {
-              abortSignal: AbortSignal.timeout(35000),
+              abortSignal: AbortSignal.timeout(Math.min(50000, remaining)),
               systemInstruction: prompt.systemInstruction,
               thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
               maxOutputTokens: 900,
@@ -261,7 +270,7 @@ Deno.serve(async (request) => {
         break;
       }
     }
-  }
-
-  return json({ ok: true, results: summary });
+  }));
+  const ok = !summary.some(r => r.status === "failed" || r.status === "deferred");
+  return json({ ok, results: summary }, ok ? 200 : 503);
 });

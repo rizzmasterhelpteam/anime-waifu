@@ -582,9 +582,19 @@
       }
     }
 
+    setActingState(feelings,unresolved=false) {
+      const f=feelings||{};
+      this.restFace=unresolved || f.annoyance>=55 ? (this.modelKey==="demon_queen"?"mad":"pout")
+        : f.embarrassment>48 ? "shy" : f.sadness>39 ? "thinking"
+        : f.happiness>76 ? (this.modelKey==="demon_queen"?"smirk":"smile") : null;
+      this.restEnergy=Math.max(-1,Math.min(1,((Number(f.energy)||65)-65)/40));
+      this.restGuarded=!!unresolved;
+      if (!this.gestureFace && !this.playbackFace) this.transitionFace(this.restFace,this.restFace ? .48 : 0);
+    }
+
     setExpression(name, weight = 1.0) {
       this.gestureFace = name && name !== "neutral" && weight > 0 ? name : null;
-      this.transitionFace(this.gestureFace || this.playbackFace, this.gestureFace ? weight : .92);
+      this.transitionFace(this.gestureFace || this.playbackFace || this.restFace, this.gestureFace ? weight : this.playbackFace ? .92 : .48);
     }
 
     setSpeechFrame(openness, face) {
@@ -613,7 +623,7 @@
           }
         }
         this.playbackFace = face;
-        if (!this.gestureFace) this.transitionFace(face, .92);
+        if (!this.gestureFace) this.transitionFace(face || this.restFace, face ? .92 : .48);
       }
       if (openness > .06) this.voiceListenUntil = 0;
       this.setMouthOpen(openness);
@@ -758,6 +768,7 @@
         if (this.reactionPlayer?.active?.listening) this.reactionPlayer.cancel();
         this.voiceListenUntil = 0;
         this.voiceListenWeight = 0;
+        this.setActingState(null);
         this.resetSpeechFrame();
         if (!this.microMotion) this.stopLoop();
       }
@@ -1253,7 +1264,7 @@
         this.faceReleaseAt=null;
         this.playbackFace=null;
         this.reactionPlayer?.finishPhrase?.(now);
-        if(!this.gestureFace)this.transitionFace(null,0);
+        if(!this.gestureFace)this.transitionFace(this.restFace,this.restFace ? .48 : 0);
       }
       const mouthSpeed = this.mouthOpenWeight > (this.speechMouthOpen || 0) ? 36 : 25;
       this.speechMouthOpen = (this.speechMouthOpen || 0) +
@@ -1604,6 +1615,11 @@
         if (frame.reaction && this.stableMotion) rotRad+=this.smoothBodyRot*.65;
         const lean=this.modelKey==="gothic_red"?-.037:this.modelKey==="demon_queen"?.022:-.029;
         rotRad+=lean*this.voiceListenWeight;
+        if (!frame.reaction && !this.touchPlayer?.active && !activeVoiceAction && !this.playbackFace) {
+          const energy=this.restEnergy || 0;
+          const sway=Math.sin(now*(.00165+energy*.00035));
+          rotRad+=sway*(.003+energy*.002)+(this.restGuarded ? -lean*.24 : 0);
+        }
         if(!this.touchPlayer?.active && activeVoiceAction?.provenance!=="explicit" && !this.reactionPlayer?.active?.motion?.forward)
           rotRad+=(this.delivery?.roll || 0)*(frame.reaction?.35:1);
       }

@@ -9,7 +9,7 @@ create role authenticated;create role anon;create role service_role bypassrls;
 create function auth.uid() returns uuid language sql as 'select null::uuid';
 create function auth.jwt() returns jsonb language sql as 'select null::jsonb';
 insert into auth.users values('${user}'),('${other}');`);
-for (const migration of ['20261126120000_companion_memory','20261129075101_android_membership','20261212170000_buddy_memory','20261223182811_buddy_assistant','20261224160000_buddy_character_journal','20261229000000_buddy_continuity','20261229184230_buddy_emotional_threads']){
+for (const migration of ['20261126120000_companion_memory','20261129075101_android_membership','20261212170000_buddy_memory','20261223182811_buddy_assistant','20261224160000_buddy_character_journal','20261229000000_buddy_continuity','20261229184230_buddy_emotional_threads','20261230082122_buddy_relationships']){
   await db.exec(readFileSync(new URL('../../supabase/migrations/'+migration+'.sql',import.meta.url),'utf8'))
 }
 await db.exec(`insert into public.companion_memory(user_id,notes) values('${user}','likes tea');
@@ -104,7 +104,47 @@ assert.ok((await run('clear',{confirm:true})).cleared)
 assert.ok((await run('checkpoint',{...disagreement,revision:stale})).conflict)
 assert.equal((await run('resume')).emotion,null)
 assert.equal((await run('list')).notes.length,0)
-for(const [kind,limit] of [['shared',25],['personal',40],['follow_up',15]]){
+const initial = await run('start')
+assert.equal(Object.keys(initial.feelings).length,9)
+for(const c of ['seraphina','gothic_red','demon_queen']){
+  const a=await run('start',{},c)
+  const hurt=await run('checkpoint',{...disagreement,secondary:'shy'},c)
+  assert.ok(hurt.feelings.annoyance>a.feelings.annoyance)
+  assert.ok(hurt.feelings.embarrassment>a.feelings.embarrassment)
+  const mix=await run('checkpoint',{mood:'warm',cause:'kindness'},c)
+  assert.equal(mix.unresolved,true)
+  assert.ok(mix.feelings.happiness>hurt.feelings.happiness)
+  assert.equal((await run('checkpoint',{cause:'reconciliation'},c)).feelings.annoyance,a.feelings.annoyance)
+}
+for(let i=0;i<17;i++)await run('checkpoint',{openingPattern:'hello '+i})
+for(let i=0;i<13;i++){
+  await run('checkpoint',{summary:'Chosen a destination '+i,takeaway:'Kyoto museum '+i,callId:'trip-call-'+i,importance:i===0?'critical':'low'})
+}
+const saved=await run('start')
+assert.equal(saved.avoidOpenings.length,15)
+assert.equal(saved.avoidOpenings[0],'hello 16')
+assert.equal(saved.recentTopics.length,10)
+assert.equal(saved.recent.length,5)
+assert.equal((await run('list')).notes.filter(n=>n.archive).length,8)
+assert.equal((await run('search',{query:'museum'})).matches[0].note,'Kyoto museum 0')
+assert.equal((await run('search',{query:'museum'},'gothic_red')).matches.length,0)
+const old=(await run('search',{query:'museum'})).matches[0]
+assert.ok((await run('edit',{id:old.id,previous:old.note,note:'Nara zoo'})).saved)
+assert.ok((await run('start')).recap.some(n=>n.note==='Nara zoo'))
+assert.ok((await run('delete',{id:old.id,previous:'Nara zoo'})).deleted)
+assert.equal((await run('search',{query:'Nara'})).matches.length,0)
+assert.ok((await run('clear_recent',{confirm:true})).cleared)
+assert.equal((await run('resume')).recent.length,0)
+assert.equal((await run('resume')).avoidOpenings.length,0)
+assert.equal((await run('list')).notes.length,7)
+const tomorrow=new Date(Date.now()+86400000).toISOString().slice(0,10)
+await run('save',{kind:'follow_up',note:'Ask about the interview',dueDate:tomorrow})
+assert.equal((await run('start')).openingId,null)
+await db.exec("update public.buddy_notes set due_date=current_date where follow_up")
+assert.ok((await run('start')).openingId)
+assert.equal((await run('start')).openingId,null)
+await run('clear',{confirm:true})
+for(const [kind,limit] of [['shared',30],['personal',200],['follow_up',30]]){
   for(let n=0;n<limit;n++)assert.ok((await run('save',{kind,note:kind+n})).saved)
   assert.ok((await run('save',{kind,note:kind+' overflow'})).limit)
 }

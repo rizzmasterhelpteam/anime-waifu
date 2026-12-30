@@ -329,3 +329,35 @@ Deno.test("only parse bounded private text output and never trust account fields
   await end;
   assert.deepEqual(saved,[{summary:"Picked a blue suitcase",note:"Likes quiet seats",mood:"neutral",cause:"reconciliation"}]);
 });
+
+Deno.test("greeting pattern masks uncommon words, no private state in the animation",()=>{
+  const saved:any[]=[],ui:any[]=[];
+  const b=bridge({...session,continuity:true},()=>{},x=>ui.push(x),x=>saved.push(x));
+  b.fromApp({clientContent:{turnComplete:true}});
+  b.fromProvider({type:"response.output_audio_transcript.delta",delta:"[giggles]"});
+  b.fromProvider({type:"response.output_audio.delta",delta:"stage-pcm"});
+  b.fromProvider({type:"response.output_audio_transcript.delta",delta:"Welcome back Oolong, ready?"});
+  b.fromProvider({type:"response.output_audio.delta",delta:"real-pcm"});
+  b.fromProvider({type:"response.done",response:{status:"completed"}});
+  assert.equal(saved.length,1);
+  assert.match(saved[0].openingPattern,/welcome back/);
+  assert.doesNotMatch(saved[0].openingPattern,/oolong/i);
+  assert.doesNotMatch(JSON.stringify(ui),/giggles|stage-pcm/);
+  b.fromProvider({type:"response.function_call_arguments.done",name:"perform_companion_cue",call_id:"emotion",
+    arguments:JSON.stringify({expression:"smile",mood:"warm",secondary:"shy",summary:"Picked a trip",takeaway:"Kyoto",importance:"high"})});
+  assert.equal(saved[1].secondary,"shy");
+  assert.deepEqual(ui.at(-1).toolCall.functionCalls[0].args,{expression:"smile"});
+});
+
+Deno.test("memory disabled on either a fresh or resumed private call",()=>{
+  for (const greeting of [false,true]) {
+    const writes:object[]=[];
+    const b=bridge({...session,continuity:false},()=>{},()=>{},x=>writes.push(x));
+    if(greeting)b.fromApp({clientContent:{turnComplete:true}});
+    b.fromProvider({type:"response.output_audio_transcript.delta",delta:"Good morning"});
+    b.fromProvider({type:"response.done",response:{status:"completed"}});
+    b.fromProvider({type:"response.function_call_arguments.done",name:"perform_companion_cue",call_id:"x",
+      arguments:JSON.stringify({action:"nod",summary:"Do not save"})});
+    assert.equal(writes.length,0);
+  }
+});
