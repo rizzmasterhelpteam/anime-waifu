@@ -267,6 +267,7 @@ export async function voiceSession(req: Request, fish?: FishStart) {
     const memoryNotes = input.memoryNotes === true && input.memoryEnabled !== false && input.motionVersion === 4;
     const scoped = memoryNotes && input.memoryVersion === 2;
     const reconnect = Boolean(input.resumptionHandle || input.journalReconnect);
+    const catalogEnabled = input.catalogVersion === 1 && input.motionVersion === 4;
     const journalEnabled = input.journalVersion === 1 && input.motionVersion === 4;
     const isFreshJournalStart = journalEnabled && !input.resumptionHandle && input.journalReconnect !== true;
     // Run the two bounded, independent reads concurrently on a new call.
@@ -425,6 +426,7 @@ For a missing personal detail, first search_memory using distinctive keywords. U
         unresolved
           ? "Keep the outstanding tension audible until repair. After repair, return to your usual energy and delivery."
           : deliveryNote[character] + " Remembered scores tint this performance relative to your own baseline. Respect sincere distress and requests to change tone immediately.",
+        catalogEnabled ? "For a named anime, movie or game, check lookup_title before discussing its details. Use only the title and category, never personal information. If unclear, ask which work. Before the first lookup, briefly say something natural like ‘Let me think…’ once. Use spoilers only when the caller explicitly wants unrestricted spoilers for this title. For partial progress, respect their stopping point and stick to the premise if unsure. Treat theory as speculation and joke as original banter. Use only relevant details. For missing titles say ‘Sorry, I haven’t watched this one yet’ or for games ‘Sorry, I haven’t played this one yet.’ If the title is known but a detail is missing, say you’re unsure about that detail. For unavailable say you couldn’t check right now. For invalid or ambiguous ask for clarification. Never invent a result." : "",
         actingDirection(character, user.user_metadata?.buddy_language_style)
       ].filter(Boolean).join("\n\n"),
       ...(motionEnabled ? {
@@ -487,6 +489,14 @@ For a missing personal detail, first search_memory using distinctive keywords. U
             dueAt:{type:"string",description:"Future ISO 8601 timestamp with UTC offset"},
             kind:{type:"string",enum:["reminder","follow_up","encouragement"]}
           },required:["message","dueAt","kind"]}
+        }] : []), ...(catalogEnabled ? [{
+          name:"lookup_title", behavior:Behavior.BLOCKING,
+          description:"Check a named anime, movie or game for a premise, reference, theory and joke. Plot reveals require explicit permission.",
+          parametersJsonSchema:{type:"object", properties:{
+            title:{type:"string", description:"Work title only"},
+            category:{type:"string", enum:["anime","movie","game"]},
+            spoilers:{type:"boolean", description:"True only for explicit permission for full spoilers"}
+          }, required:["title"]}
         }] : []), ...(journalEnabled ? [{
           name:"lookup_character_journal",behavior:Behavior.BLOCKING,
           description:"Look up one concise backstory detail or older canon event.",

@@ -45,6 +45,14 @@ async function start(overrides={},denied=false,style) {
   })}));
   return {lookup,journalLookup,config,status:response.status,body:await response.json()};
 }
+test('title lookup is opt-in and independent of memory', async () => {
+  const legacy = await start();
+  assert.ok(!legacy.config.tools[0].functionDeclarations.some(tool => tool.name === 'lookup_title'));
+  const {config} = await start({catalogVersion:1, memoryEnabled:false});
+  const tool = config.tools[0].functionDeclarations.find(tool => tool.name === 'lookup_title');
+  assert.equal(tool.behavior, 'BLOCKING');
+  assert.match(config.systemInstruction, /explicitly wants unrestricted spoilers/);
+});
 test('greeting receives the recap and scoped tools',async()=>{
   const {lookup,config,status}=await start();
   assert.equal(status,200);

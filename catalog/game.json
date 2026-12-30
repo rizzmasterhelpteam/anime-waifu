@@ -1,0 +1,381 @@
+[
+  {
+    "title": "Minecraft",
+    "aliases": [
+      "MC"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Minecraft",
+    "premise": "Players mine, craft and build in a world made of blocks, with survival and creative modes.",
+    "plot": "In survival, players can find a stronghold, enter the End and defeat the Ender Dragon before returning home.",
+    "theory": "The abandoned structures might suggest earlier builders left the world long before the player arrived.",
+    "reference": "Creepers hiss just before exploding.",
+    "joke": "I went mining for five minutes and built a second home because I got lost."
+  },
+  {
+    "title": "Fortnite",
+    "aliases": [
+      "Fortnite Battle Royale"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Fortnite_Battle_Royale",
+    "premise": "Players land on an island, collect gear and try to outlast their opponents as the storm closes in.",
+    "plot": "The Chapter 1 finale swallowed the island into a black hole before Chapter 2 introduced a new map.",
+    "theory": "The changing island might be the game’s most important recurring character.",
+    "reference": "The Battle Bus carries players over the island.",
+    "joke": "I built a staircase to heaven and forgot someone could shoot the bottom step."
+  },
+  {
+    "title": "Grand Theft Auto V",
+    "aliases": [
+      "GTA V",
+      "GTA 5",
+      "GTAV"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Grand_Theft_Auto_V",
+    "premise": "Michael, Franklin and Trevor take on heists in and around Los Santos.",
+    "plot": "Franklin must choose between killing one of his partners and teaming up with both to take on their enemies.",
+    "theory": "The character switch makes the city seem like three different places depending on who has money and power.",
+    "reference": "Los Santos draws heavily on Los Angeles.",
+    "joke": "The most unrealistic part is finding a parking spot in Los Santos."
+  },
+  {
+    "title": "Red Dead Redemption 2",
+    "aliases": [
+      "RDR2",
+      "Red Dead 2"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Red_Dead_Redemption_2",
+    "premise": "Arthur Morgan rides with an outlaw gang struggling to survive as the American frontier changes.",
+    "plot": "Arthur contracts tuberculosis and helps John escape as Dutch’s gang disintegrates. The epilogue follows John’s new life.",
+    "theory": "Arthur’s journal might be the place where he becomes honest about himself before he can show it to anyone else.",
+    "reference": "The honor system tracks Arthur’s choices.",
+    "joke": "I spent three hours choosing a hat and lost it in the first five minutes."
+  },
+  {
+    "title": "The Witcher 3 Wild Hunt",
+    "aliases": [
+      "Witcher 3",
+      "TW3"
+    ],
+    "source": "https://en.wikipedia.org/wiki/The_Witcher_3:_Wild_Hunt",
+    "premise": "Geralt searches for Ciri while taking monster contracts across a war-torn land.",
+    "plot": "Ciri confronts the White Frost. Her fate depends partly on how Geralt supports her decisions throughout the story.",
+    "theory": "Geralt’s best chance to help Ciri may come from letting her make mistakes without rescuing her.",
+    "reference": "Gwent is a collectible card game played by many characters.",
+    "joke": "I’m in a terrible rush to save the world. Do you have a deck of cards?"
+  },
+  {
+    "title": "Elden Ring",
+    "aliases": [
+      "ER"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Elden_Ring",
+    "premise": "A Tarnished traveler returns to the Lands Between to seek the fragments of a shattered order.",
+    "plot": "The Tarnished defeats the Elden Beast and can choose different futures, including restoring the order or joining Ranni.",
+    "theory": "The scattered ruins suggest that every faction’s account of the past leaves something out.",
+    "reference": "Sites of Grace provide rest and guidance.",
+    "joke": "My greatest weapon is returning to the same boss with slightly more confidence."
+  },
+  {
+    "title": "Dark Souls",
+    "aliases": [
+      "DS1",
+      "Dark Souls 1"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Dark_Souls_(video_game)",
+    "premise": "An undead traveler journeys through Lordran amid the fading Age of Fire.",
+    "plot": "The player defeats Gwyn and can link the fire or leave it to fade.",
+    "theory": "The apparent duty to preserve the fire may serve the interests of the old gods more than those of humanity.",
+    "reference": "Bonfires serve as checkpoints and restore health.",
+    "joke": "I have a very close personal relationship with the first staircase."
+  },
+  {
+    "title": "Sekiro Shadows Die Twice",
+    "aliases": [
+      "Sekiro"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Sekiro:_Shadows_Die_Twice",
+    "premise": "A shinobi with a prosthetic arm sets out to protect his young lord in a fictionalized Sengoku era.",
+    "plot": "Wolf can obey Owl or remain loyal to Kuro. The latter path opens several endings involving the Dragon’s Heritage.",
+    "theory": "The deflection system may reflect Wolf’s need to understand an opponent’s intentions rather than overpower them.",
+    "reference": "The prosthetic arm can be fitted with a grappling hook.",
+    "joke": "My reflexes are excellent at identifying attacks immediately after they hit."
+  },
+  {
+    "title": "Bloodborne",
+    "aliases": [
+      "BB"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Bloodborne",
+    "premise": "A hunter arrives in Yharnam seeking treatment and finds a city consumed by a beast plague.",
+    "plot": "The hunt leads to the Great Ones. Depending on the ending the hunter can wake, replace Gehrman or become a Great One.",
+    "theory": "The city’s obsession with healing blood may be what makes its residents so vulnerable to the plague.",
+    "reference": "Insight changes what the hunter can perceive.",
+    "joke": "The city’s tourism board really needs a daytime photo."
+  },
+  {
+    "title": "God of War",
+    "aliases": [
+      "God of War 2018",
+      "GOW 2018",
+      "God of War 4"
+    ],
+    "source": "https://en.wikipedia.org/wiki/God_of_War_(2018_video_game)",
+    "premise": "Kratos and his son Atreus travel through the Norse realms to scatter Faye’s ashes.",
+    "plot": "They reach Jotunheim and discover Faye was a giant and Atreus had another name, Loki.",
+    "theory": "Faye may have designed the journey to teach the two how to rely on each other.",
+    "reference": "The Leviathan Axe returns to Kratos when summoned.",
+    "joke": "The axe has a better sense of direction than I do."
+  },
+  {
+    "title": "God of War Ragnarok",
+    "aliases": [
+      "GOW Ragnarok",
+      "Ragnarok"
+    ],
+    "source": "https://en.wikipedia.org/wiki/God_of_War_Ragnarök",
+    "premise": "Kratos and Atreus face the approach of Ragnarok while looking for answers about prophecy.",
+    "plot": "The pair help overthrow Odin. Atreus leaves to seek the giants while Kratos sees a possible future as a beloved god.",
+    "theory": "Kratos may change his fate by changing which parts of himself he passes on to his son.",
+    "reference": "Mimir travels with Kratos as a talking head.",
+    "joke": "The family road trip has a built-in navigation system that never stops talking."
+  },
+  {
+    "title": "The Last of Us",
+    "aliases": [
+      "TLOU",
+      "Last of Us Part 1"
+    ],
+    "source": "https://en.wikipedia.org/wiki/The_Last_of_Us",
+    "premise": "Joel escorts Ellie across a devastated United States after a fungal outbreak.",
+    "plot": "Joel learns the Fireflies’ procedure would kill Ellie. He rescues her and lies about what happened.",
+    "theory": "Joel’s final lie may be an attempt to protect the relationship he has just put at risk.",
+    "reference": "Ellie carries a book of puns.",
+    "joke": "Even the apocalypse has a dad-joke delivery service."
+  },
+  {
+    "title": "The Last of Us Part II",
+    "aliases": [
+      "TLOU2",
+      "Last of Us 2"
+    ],
+    "source": "https://en.wikipedia.org/wiki/The_Last_of_Us_Part_II",
+    "premise": "Ellie travels to Seattle seeking revenge while a second perspective complicates the conflict.",
+    "plot": "Abby kills Joel. Ellie eventually spares Abby in Santa Barbara after losing two fingers in their fight.",
+    "theory": "The guitar may track what Ellie can still hold onto as revenge takes more from her.",
+    "reference": "Players revisit several Seattle locations from different viewpoints.",
+    "joke": "Seattle’s rain is the only character with perfect attendance."
+  },
+  {
+    "title": "Uncharted 4 A Thief’s End",
+    "aliases": [
+      "Uncharted 4",
+      "U4"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Uncharted_4:_A_Thief%27s_End",
+    "premise": "Retired treasure hunter Nathan Drake rejoins his brother Sam to search for pirate riches.",
+    "plot": "The brothers reach Libertalia and learn how greed destroyed the colony. Nathan eventually settles into a different kind of adventure with Elena.",
+    "theory": "The pirate colony may serve as a warning about what the brothers could become.",
+    "reference": "Nathan keeps a journal of clues and sketches.",
+    "joke": "Nathan can climb a cliff with one hand but struggles to hold a normal conversation about retirement."
+  },
+  {
+    "title": "Horizon Zero Dawn",
+    "aliases": [
+      "Horizon",
+      "HZD"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Horizon_Zero_Dawn",
+    "premise": "Aloy hunts animal-like machines and searches for answers about her birth.",
+    "plot": "Aloy discovers she is a clone of Elisabet Sobeck, created by GAIA to stop the rogue HADES system.",
+    "theory": "The machine animals may be a reminder that rebuilding an ecosystem takes more than bringing humans back.",
+    "reference": "Aloy uses a Focus to scan her surroundings.",
+    "joke": "My fitness tracker has never informed me that a thunderous mechanical dinosaur is nearby."
+  },
+  {
+    "title": "The Legend of Zelda Breath of the Wild",
+    "aliases": [
+      "BOTW",
+      "Breath of the Wild"
+    ],
+    "source": "https://en.wikipedia.org/wiki/The_Legend_of_Zelda:_Breath_of_the_Wild",
+    "premise": "Link wakes after a century and explores a ruined Hyrule while Zelda holds back Calamity Ganon.",
+    "plot": "Link recovers memories and can free the Divine Beasts before confronting Ganon with Zelda’s help.",
+    "theory": "The scattered memories may turn the open world into a way of rediscovering a friendship.",
+    "reference": "A cooking pot turns gathered ingredients into meals with special effects.",
+    "joke": "My sword broke, my shield broke and my dinner is somehow indestructible."
+  },
+  {
+    "title": "The Legend of Zelda Tears of the Kingdom",
+    "aliases": [
+      "TOTK",
+      "Tears of the Kingdom"
+    ],
+    "source": "https://en.wikipedia.org/wiki/The_Legend_of_Zelda:_Tears_of_the_Kingdom",
+    "premise": "Link searches for Zelda across Hyrule, the sky islands and the Depths.",
+    "plot": "Zelda travels into the distant past and becomes the Light Dragon to restore the Master Sword. Link eventually restores her human form.",
+    "theory": "The ancient technology might make the ruins feel like a message from people who expected someone to finish their work.",
+    "reference": "Ultrahand lets players join objects into machines.",
+    "joke": "I built a flying machine that specializes in returning to the ground."
+  },
+  {
+    "title": "Super Mario Odyssey",
+    "aliases": [
+      "Mario Odyssey"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Super_Mario_Odyssey",
+    "premise": "Mario and a living hat called Cappy travel between kingdoms to stop Bowser’s wedding plans.",
+    "plot": "Mario catches up to Bowser on the moon and takes control of him to help everyone escape.",
+    "theory": "Cappy’s ability to borrow other bodies might be the game’s way of making enemies into travel companions.",
+    "reference": "Power Moons fuel the Odyssey airship.",
+    "joke": "The hat does all the work and Mario gets the cover photo."
+  },
+  {
+    "title": "Portal 2",
+    "aliases": [
+      "Portal II"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Portal_2",
+    "premise": "Chell solves spatial puzzles with a portal gun while navigating a decaying research facility.",
+    "plot": "Wheatley takes control of the facility. Chell sends him into space and GLaDOS finally releases her.",
+    "theory": "GLaDOS may discover that keeping a worthy opponent alive matters more to her than winning.",
+    "reference": "The companion cube has a heart on each face.",
+    "joke": "I found a shortcut to the other side of the room and still walked into a wall."
+  },
+  {
+    "title": "Half-Life 2",
+    "aliases": [
+      "HL2",
+      "Half Life 2"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Half-Life_2",
+    "premise": "Gordon Freeman joins a resistance movement against the Combine occupation of Earth.",
+    "plot": "Gordon and Alyx reach the Citadel and destroy the reactor as the mysterious G-Man intervenes.",
+    "theory": "Gordon’s silence may make him a convenient symbol for people with very different plans for him.",
+    "reference": "The gravity gun can pick up and launch objects.",
+    "joke": "The most satisfying weapon in the game is also a very efficient moving service."
+  },
+  {
+    "title": "Cyberpunk 2077",
+    "aliases": [
+      "Cyberpunk",
+      "CP2077"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Cyberpunk_2077",
+    "premise": "Mercenary V takes a risky job in Night City involving a stolen biochip.",
+    "plot": "The chip starts overwriting V with Johnny Silverhand’s personality. The ending depends on who V trusts and who keeps the body.",
+    "theory": "Johnny may become more human precisely as V loses control of their own identity.",
+    "reference": "Night City is divided into districts with distinct cultures and gangs.",
+    "joke": "My dream of upgrading my brain ended when I saw the subscription plan."
+  },
+  {
+    "title": "Baldur’s Gate 3",
+    "aliases": [
+      "BG3",
+      "Baldurs Gate 3"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Baldur%27s_Gate_3",
+    "premise": "A band of adventurers tries to remove mind flayer parasites before transforming.",
+    "plot": "The party discovers the Absolute is an elder brain controlled through powerful stones and can ultimately dominate or destroy it.",
+    "theory": "The parasite powers may be a test of whether the party values freedom more than convenience.",
+    "reference": "A visible twenty-sided die resolves many checks.",
+    "joke": "I rolled a one on opening a door and now the door has a tragic backstory."
+  },
+  {
+    "title": "Hades",
+    "aliases": [
+      "Hades 1"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Hades_(video_game)",
+    "premise": "Zagreus fights through the underworld to escape his father’s house.",
+    "plot": "Zagreus finds Persephone on the surface. Repeated visits help bring her home and reconcile the family.",
+    "theory": "The repeated escape attempts may be the only way this family can sustain a conversation.",
+    "reference": "Olympian gods offer temporary boons during each run.",
+    "joke": "The family dinner has a dress code and four boss fights."
+  },
+  {
+    "title": "Hollow Knight",
+    "aliases": [
+      "HK"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Hollow_Knight",
+    "premise": "A small knight explores the ruined insect kingdom of Hallownest.",
+    "plot": "The Hollow Knight was meant to contain the Radiance. One ending lets the player confront the Radiance inside a dream.",
+    "theory": "The kingdom’s obsession with creating an empty vessel may explain why its plan failed.",
+    "reference": "Cornifer hums as he works on maps.",
+    "joke": "I finally found the map seller and immediately got lost looking for him again."
+  },
+  {
+    "title": "Stardew Valley",
+    "aliases": [
+      "Stardew"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Stardew_Valley",
+    "premise": "A weary office worker inherits a farm and starts a new life in Pelican Town.",
+    "plot": "The player can restore the Community Center with bundles or fund upgrades through JojaMart.",
+    "theory": "The farm’s seasonal rhythm may help the player see progress in relationships as well as crops.",
+    "reference": "The little forest spirits are called Junimos.",
+    "joke": "I quit my office job to relax and now I have a spreadsheet for parsnips."
+  },
+  {
+    "title": "Undertale",
+    "aliases": [
+      "Undertale 2015"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Undertale",
+    "premise": "A child falls into an underground world of monsters and can choose how to handle encounters.",
+    "plot": "A true pacifist route reunites the monsters and breaks the barrier. A violent route leads to a battle with Sans.",
+    "theory": "The game’s memory of resets may make the player’s curiosity part of the moral dilemma.",
+    "reference": "The spare option can end many encounters peacefully.",
+    "joke": "My favorite combat strategy is aggressively making friends."
+  },
+  {
+    "title": "Resident Evil 4",
+    "aliases": [
+      "RE4",
+      "Resident Evil 4 remake"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Resident_Evil_4",
+    "premise": "Leon Kennedy travels to rural Spain to rescue the US president’s daughter Ashley.",
+    "plot": "Leon and Ashley remove the Las Plagas parasites and escape the island after defeating Saddler.",
+    "theory": "The cult’s parasite might make the villagers’ synchronized behavior more frightening than any individual monster.",
+    "reference": "The merchant offers weapons and upgrades throughout the journey.",
+    "joke": "Leon can fit a small arsenal in a suitcase but packing it takes a degree in geometry."
+  },
+  {
+    "title": "Genshin Impact",
+    "aliases": [
+      "Genshin"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Genshin_Impact",
+    "premise": "A Traveler crosses Teyvat searching for a missing twin alongside a guide named Paimon.",
+    "plot": "In Liyue the Traveler learns Zhongli staged his own death as Rex Lapis to test the city’s independence.",
+    "theory": "The twin’s different experience of Teyvat might explain why the siblings see its rulers so differently.",
+    "reference": "The seven elements interact to produce reactions in combat.",
+    "joke": "I set off to find my sibling and came back with forty mushrooms."
+  },
+  {
+    "title": "Valorant",
+    "aliases": [
+      "Valo"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Valorant",
+    "premise": "Teams of agents combine precise shooting with unique abilities to plant or defend a device called the Spike.",
+    "plot": "The setting includes parallel versions of Earth. Agents on opposing sides may be counterparts competing over radianite.",
+    "theory": "The mirror agents might explain why both teams can believe they are protecting their own world.",
+    "reference": "Sage can resurrect a fallen teammate with her ultimate.",
+    "joke": "I spent the whole round holding an angle and the enemy came through the one door I trusted."
+  },
+  {
+    "title": "League of Legends",
+    "aliases": [
+      "LoL",
+      "League"
+    ],
+    "source": "https://universe.leagueoflegends.com/en_US/region/piltover/",
+    "premise": "Two teams of champions fight to destroy the opposing Nexus on Summoner’s Rift.",
+    "plot": "In the wider Runeterra lore, Piltover and Zaun share a history of technological ambition and deep inequality.",
+    "theory": "The rivalry between those cities might be driven as much by who benefits from inventions as by the inventions themselves.",
+    "reference": "The river separates the two halves of Summoner’s Rift.",
+    "joke": "I went to help my teammate and we both became a lesson in map awareness."
+  }
+]

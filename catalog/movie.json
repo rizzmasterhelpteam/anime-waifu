@@ -1,0 +1,379 @@
+[
+  {
+    "title": "Inception",
+    "aliases": [
+      "Inception 2010"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Inception",
+    "premise": "Cobb steals secrets from dreams and gets a chance to return home by planting an idea instead.",
+    "plot": "Cobb and Ariadne enter limbo to retrieve Fischer. Cobb returns to his children and the film cuts away before his spinning top settles.",
+    "theory": "The ending may hinge on Cobb’s decision to walk away from the top rather than on whether it falls.",
+    "reference": "The team synchronizes waking up with a musical cue and timed falls.",
+    "joke": "My dream within a dream is just two alarms I can’t turn off."
+  },
+  {
+    "title": "Interstellar",
+    "aliases": [
+      "Interstellar 2014"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Interstellar_(film)",
+    "premise": "A former pilot leaves his family to search for a habitable world as Earth’s crops fail.",
+    "plot": "Cooper uses gravity inside a tesseract to transmit data to Murph through her watch, helping her solve the gravity problem.",
+    "theory": "Murph’s watch makes time feel like a language that only these two people understand.",
+    "reference": "An hour on Miller’s planet corresponds to roughly seven years on Earth.",
+    "joke": "Imagine stepping out for lunch and coming back to a decade of unread messages."
+  },
+  {
+    "title": "The Dark Knight",
+    "aliases": [
+      "Dark Knight",
+      "Batman The Dark Knight"
+    ],
+    "source": "https://en.wikipedia.org/wiki/The_Dark_Knight",
+    "premise": "Batman and Gotham’s prosecutors face a criminal who wants to prove that anyone can be corrupted.",
+    "plot": "The Joker turns Harvey Dent into Two-Face. Batman takes the blame for Dent’s crimes to preserve his public legacy.",
+    "theory": "The ferry experiment suggests ordinary people have more faith in each other than Gotham’s protectors do.",
+    "reference": "The Joker tells conflicting stories about his scars.",
+    "joke": "Gotham needs a therapist with a very large waiting room."
+  },
+  {
+    "title": "The Matrix",
+    "aliases": [
+      "Matrix",
+      "Matrix 1"
+    ],
+    "source": "https://en.wikipedia.org/wiki/The_Matrix",
+    "premise": "A programmer called Neo follows a trail of clues about the true nature of his world.",
+    "plot": "Neo discovers humans are trapped in a simulation. After being shot by an Agent, he returns able to see and manipulate the code.",
+    "theory": "The Oracle’s predictions may work by nudging people toward the decisions they need to make.",
+    "reference": "A black cat appearing twice signals a change in the simulation.",
+    "joke": "I chose the pill that lets me close all my browser tabs."
+  },
+  {
+    "title": "Fight Club",
+    "aliases": [
+      "Fight Club 1999"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Fight_Club",
+    "premise": "An insomniac and a charismatic soap salesman start an underground fighting club.",
+    "plot": "The narrator discovers Tyler is another identity he created and tries to stop Project Mayhem’s bomb plot.",
+    "theory": "Tyler may be the narrator’s consumer fantasy of a perfect rebel, complete with a uniform and a brand.",
+    "reference": "The narrator spends his nights attending support groups under false pretenses.",
+    "joke": "The club’s marketing department has a surprisingly difficult job."
+  },
+  {
+    "title": "The Shawshank Redemption",
+    "aliases": [
+      "Shawshank"
+    ],
+    "source": "https://en.wikipedia.org/wiki/The_Shawshank_Redemption",
+    "premise": "A banker serving a life sentence builds a friendship with a man who can get things inside prison.",
+    "plot": "Andy escapes through a tunnel hidden behind a poster and exposes the warden’s corruption. Red eventually joins him in Mexico.",
+    "theory": "Andy’s library project may be his way of giving other prisoners an escape before he finds his own.",
+    "reference": "Red gets Andy a small rock hammer for his hobby.",
+    "joke": "The prison’s interior decorating policy could use a second look."
+  },
+  {
+    "title": "The Godfather",
+    "aliases": [
+      "Godfather",
+      "Godfather 1"
+    ],
+    "source": "https://en.wikipedia.org/wiki/The_Godfather",
+    "premise": "Michael Corleone tries to keep his distance from the family’s criminal business.",
+    "plot": "An attack on his father draws Michael in. He orchestrates killings during a baptism and takes control of the family.",
+    "theory": "Michael’s growing silence might signal how completely he has learned to speak through other people’s actions.",
+    "reference": "The opening wedding brings a line of visitors asking Vito for favors.",
+    "joke": "This family’s group chat would make declining an invitation feel dangerous."
+  },
+  {
+    "title": "Pulp Fiction",
+    "aliases": [
+      "Pulp Fiction 1994"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Pulp_Fiction",
+    "premise": "Several Los Angeles criminals cross paths in a story told out of chronological order.",
+    "plot": "Vincent dies in one chapter but appears alive in the final diner scene, where Jules decides to spare two robbers.",
+    "theory": "The briefcase might be a test of how much mystery viewers are willing to fill in themselves.",
+    "reference": "Vincent and Mia enter a twist contest at Jack Rabbit Slim’s.",
+    "joke": "The film could use a calendar and the calendar would still need a calendar."
+  },
+  {
+    "title": "Forrest Gump",
+    "aliases": [
+      "Forest Gump"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Forrest_Gump",
+    "premise": "Forrest recounts his extraordinary life to strangers at a bus stop.",
+    "plot": "Forrest’s shrimp business thrives after a storm. He reunites with Jenny, learns he has a son and raises him after her death.",
+    "theory": "The drifting feather may reflect how chance and deliberate choices coexist in Forrest’s life.",
+    "reference": "Forrest becomes a competitive table tennis player.",
+    "joke": "The man goes for a jog and accidentally starts a tour group."
+  },
+  {
+    "title": "Titanic",
+    "aliases": [
+      "Titanic 1997"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Titanic_(1997_film)",
+    "premise": "Rose meets Jack aboard the ocean liner on its first voyage.",
+    "plot": "The ship strikes an iceberg. Jack dies in the freezing water and Rose survives, later returning the diamond to the ocean.",
+    "theory": "Rose’s photographs suggest she treated their brief time together as a promise to live fully.",
+    "reference": "The blue diamond is called the Heart of the Ocean.",
+    "joke": "The ship’s dating app apparently matches people by deck."
+  },
+  {
+    "title": "Avatar",
+    "aliases": [
+      "Avatar 2009",
+      "James Cameron Avatar"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Avatar_(2009_film)",
+    "premise": "Jake Sully operates a Na’vi body on Pandora while working for a human mining operation.",
+    "plot": "Jake sides with the Na’vi against the military and transfers his consciousness permanently into his avatar.",
+    "theory": "The ability to connect physically with other life might explain why the Na’vi see land as a relationship.",
+    "reference": "The floating mountains are in the Hallelujah Mountains region.",
+    "joke": "Jake’s remote work arrangement has a very long commute."
+  },
+  {
+    "title": "Avengers Endgame",
+    "aliases": [
+      "Endgame",
+      "Marvel Endgame"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Avengers:_Endgame",
+    "premise": "The surviving Avengers search for a way to reverse the catastrophe caused by Thanos.",
+    "plot": "The team retrieves Infinity Stones from the past. Tony uses them to defeat Thanos and dies from the effort.",
+    "theory": "The time heist gives the heroes a chance to face personal regrets alongside the larger mission.",
+    "reference": "The team relies on the Quantum Realm to travel through time.",
+    "joke": "The hardest part of time travel is getting everyone to agree on a meeting date."
+  },
+  {
+    "title": "Avengers Infinity War",
+    "aliases": [
+      "Infinity War"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Avengers:_Infinity_War",
+    "premise": "Heroes across the universe try to keep Thanos from collecting the six Infinity Stones.",
+    "plot": "Thanos sacrifices Gamora for the Soul Stone and eventually uses the completed gauntlet to erase half of all life.",
+    "theory": "Splitting the heroes across planets may be the real advantage Thanos gains early on.",
+    "reference": "Doctor Strange uses the Time Stone to examine possible futures.",
+    "joke": "The universe’s most important group project has terrible coordination."
+  },
+  {
+    "title": "Spider-Man Into the Spider-Verse",
+    "aliases": [
+      "Spiderverse",
+      "Into the Spider Verse",
+      "Spider Verse"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Spider-Man:_Into_the_Spider-Verse",
+    "premise": "Miles Morales develops spider powers and meets heroes from other dimensions.",
+    "plot": "Miles takes his leap of faith, sends the other Spider-people home and shuts down Kingpin’s collider.",
+    "theory": "The upside-down city during the leap makes falling look like rising into a new identity.",
+    "reference": "Spider-Ham is a cartoon pig with spider powers.",
+    "joke": "Imagine explaining to your parents that you joined a study group with six versions of yourself."
+  },
+  {
+    "title": "Spider-Man No Way Home",
+    "aliases": [
+      "No Way Home",
+      "NWH"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Spider-Man:_No_Way_Home",
+    "premise": "Peter Parker asks Doctor Strange for help after his identity becomes public.",
+    "plot": "Peter cures the displaced villains with help from other versions of himself. A final spell erases everyone’s memory of Peter.",
+    "theory": "Peter’s decision to leave MJ alone may be his first attempt to carry responsibility without asking others to share it.",
+    "reference": "The three Peters compare how their webs work.",
+    "joke": "Three Spider-Men and somehow nobody brought a spare charger."
+  },
+  {
+    "title": "Iron Man",
+    "aliases": [
+      "Iron Man 2008"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Iron_Man_(2008_film)",
+    "premise": "Weapons manufacturer Tony Stark builds a powered suit while held captive.",
+    "plot": "Tony learns Obadiah Stane arranged his capture and defeats him before publicly revealing his identity.",
+    "theory": "The arc reactor makes Tony depend on the same engineering talent that made him dangerous.",
+    "reference": "JARVIS assists Tony with designing and testing the armor.",
+    "joke": "Tony’s first suit has the aerodynamic grace of a refrigerator."
+  },
+  {
+    "title": "Black Panther",
+    "aliases": [
+      "Black Panther 2018"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Black_Panther_(film)",
+    "premise": "T’Challa returns to Wakanda to take the throne and protect its hidden technology.",
+    "plot": "Killmonger defeats T’Challa in ritual combat. T’Challa returns and later opens an outreach center in Oakland.",
+    "theory": "Killmonger may lose the throne while still changing the direction of Wakanda’s foreign policy.",
+    "reference": "Vibranium powers much of Wakanda’s technology.",
+    "joke": "Shuri is the only tech support desk where your phone can outrun you."
+  },
+  {
+    "title": "Dune Part One",
+    "aliases": [
+      "Dune",
+      "Dune 2021"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Dune_(2021_film)",
+    "premise": "Paul Atreides moves to the desert planet Arrakis as his family takes control of its spice production.",
+    "plot": "The Harkonnens attack with imperial support. Paul and Jessica flee into the desert and join a Fremen group after Paul defeats Jamis.",
+    "theory": "Paul’s visions might narrow his choices by making some futures feel inevitable.",
+    "reference": "Fremen stillsuits recycle moisture for survival.",
+    "joke": "The desert’s biggest transport service has no brakes and hates rhythmic footsteps."
+  },
+  {
+    "title": "Dune Part Two",
+    "aliases": [
+      "Dune 2",
+      "Dune 2024"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Dune:_Part_Two",
+    "premise": "Paul learns Fremen ways while seeking revenge against the people who destroyed his family.",
+    "plot": "Paul drinks the Water of Life, defeats Feyd-Rautha and claims the throne. Chani leaves as war begins.",
+    "theory": "Chani’s final reaction may be the film’s clearest measure of what Paul’s victory costs.",
+    "reference": "The Fremen use thumpers to attract sandworms.",
+    "joke": "The sandworm riding lesson really should begin with how to get off."
+  },
+  {
+    "title": "Oppenheimer",
+    "aliases": [
+      "Oppenheimer 2023"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Oppenheimer_(film)",
+    "premise": "Physicist J. Robert Oppenheimer leads a secret wartime project to develop an atomic bomb.",
+    "plot": "The Trinity test succeeds. A later security hearing strips Oppenheimer of his clearance and Strauss faces a confirmation battle.",
+    "theory": "The hearings may show how little control a scientist retains over the political uses of a discovery.",
+    "reference": "The film switches between color and black-and-white sequences.",
+    "joke": "The project’s meeting notes must have had an extraordinary number of redactions."
+  },
+  {
+    "title": "Barbie",
+    "aliases": [
+      "Barbie 2023"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Barbie_(film)",
+    "premise": "Barbie leaves a seemingly perfect world after unsettling thoughts interrupt her daily routine.",
+    "plot": "Ken brings patriarchy back to Barbieland. The Barbies regain control and Barbie chooses to become human.",
+    "theory": "Barbie’s changing feet could represent the discomfort of gaining the freedom to choose.",
+    "reference": "The dream houses have open walls and imaginary showers.",
+    "joke": "The first real-world surprise is that a house needs plumbing."
+  },
+  {
+    "title": "Parasite",
+    "aliases": [
+      "Gisaengchung",
+      "Parasite 2019"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Parasite_(2019_film)",
+    "premise": "A struggling family gets a foothold in a wealthy household through a tutoring job.",
+    "plot": "A hidden bunker reveals another family’s dependence on the house. A garden party ends in violence and Ki-taek hides underground.",
+    "theory": "The stairs might map social class more accurately than any character’s description of their life.",
+    "reference": "A rainstorm means very different things to the two households.",
+    "joke": "The house has enough stairs to turn a visit into a fitness test."
+  },
+  {
+    "title": "Get Out",
+    "aliases": [
+      "Get Out 2017"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Get_Out",
+    "premise": "Chris visits his girlfriend’s family for the first time and notices unsettling behavior.",
+    "plot": "The family plans to transplant another person’s consciousness into Chris. He uses cotton to block the hypnosis trigger and escapes.",
+    "theory": "Photography may give Chris a way of seeing through the family’s carefully arranged appearances.",
+    "reference": "The sound of a spoon against a teacup triggers hypnosis.",
+    "joke": "The weekend’s guest rating drops sharply after tea."
+  },
+  {
+    "title": "The Truman Show",
+    "aliases": [
+      "Truman Show"
+    ],
+    "source": "https://en.wikipedia.org/wiki/The_Truman_Show",
+    "premise": "Truman starts noticing strange coincidences in his picture-perfect island town.",
+    "plot": "He discovers his entire life is a television production and sails to the edge of the set to escape.",
+    "theory": "The staged fear of water may be the show’s most effective boundary because Truman carries it everywhere.",
+    "reference": "A studio light falls from the sky near Truman’s house.",
+    "joke": "The weather forecast is unusually accurate when the producer controls the rain."
+  },
+  {
+    "title": "Jurassic Park",
+    "aliases": [
+      "JP",
+      "Jurassic Park 1993"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Jurassic_Park_(film)",
+    "premise": "Scientists tour an island attraction populated by cloned dinosaurs before its public opening.",
+    "plot": "A sabotage attempt disables security systems. The visitors escape after a confrontation between raptors and a tyrannosaur.",
+    "theory": "The park’s failures might begin with treating living animals like predictable software.",
+    "reference": "The park’s genetic material comes from mosquitoes preserved in amber.",
+    "joke": "The park’s most optimistic feature is the suggestion box."
+  },
+  {
+    "title": "The Lord of the Rings The Fellowship of the Ring",
+    "aliases": [
+      "LOTR",
+      "Fellowship of the Ring",
+      "Lord of the Rings"
+    ],
+    "source": "https://en.wikipedia.org/wiki/The_Lord_of_the_Rings:_The_Fellowship_of_the_Ring",
+    "premise": "Frodo leaves the Shire with a dangerous ring and a group of companions.",
+    "plot": "Gandalf falls in Moria. Boromir dies defending the hobbits and Sam follows Frodo toward Mordor.",
+    "theory": "The fellowship’s real strength may be the willingness to travel together even when the mission splits them apart.",
+    "reference": "The hobbits worry about getting a second breakfast.",
+    "joke": "The shortest route to Mordor apparently involves a very long lunch break."
+  },
+  {
+    "title": "Harry Potter and the Philosopher’s Stone",
+    "aliases": [
+      "Harry Potter",
+      "Sorcerers Stone",
+      "Harry Potter 1"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Harry_Potter_and_the_Philosopher%27s_Stone_(film)",
+    "premise": "Harry learns he is a wizard and attends Hogwarts for the first time.",
+    "plot": "Harry discovers Quirrell is working with Voldemort and retrieves the Stone through the Mirror of Erised.",
+    "theory": "The mirror’s test may reward the person least interested in possessing power.",
+    "reference": "The sorting hat assigns students to Hogwarts houses.",
+    "joke": "The school’s moving stairs are a brilliant excuse for being late."
+  },
+  {
+    "title": "The Lion King",
+    "aliases": [
+      "Lion King 1994"
+    ],
+    "source": "https://en.wikipedia.org/wiki/The_Lion_King",
+    "premise": "Young Simba grows up expecting to inherit the Pride Lands from his father.",
+    "plot": "Scar kills Mufasa and convinces Simba to flee. Simba returns to challenge Scar and reclaim the throne.",
+    "theory": "The change in the landscape may reflect how much the kingdom depends on cooperation.",
+    "reference": "Timon and Pumbaa introduce Simba to a diet of insects.",
+    "joke": "The royal chef has a very short menu and everything crawls."
+  },
+  {
+    "title": "Inside Out",
+    "aliases": [
+      "Inside Out 2015"
+    ],
+    "source": "https://en.wikipedia.org/wiki/Inside_Out_(2015_film)",
+    "premise": "Riley’s emotions struggle to manage a move to a new city.",
+    "plot": "Joy and Sadness get separated from headquarters. Riley reconnects with her parents when she lets herself express sadness.",
+    "theory": "The mixed-color memories suggest growing up means allowing several feelings to coexist.",
+    "reference": "Riley’s personality islands form around core memories.",
+    "joke": "My brain’s control panel has a button labeled remember that awkward thing from 2012."
+  },
+  {
+    "title": "WALL-E",
+    "aliases": [
+      "Walle",
+      "Wall E"
+    ],
+    "source": "https://en.wikipedia.org/wiki/WALL-E",
+    "premise": "A lonely cleanup robot on an abandoned Earth meets a flying probe called EVE.",
+    "plot": "EVE finds a plant and the robots help the humans return to Earth. A repaired WALL-E recovers his personality after EVE reaches out.",
+    "theory": "The objects WALL-E collects might be a record of human curiosity that outlasted humanity’s interest in Earth.",
+    "reference": "WALL-E keeps a cockroach as a companion.",
+    "joke": "The last robot on Earth still has a drawer full of things he might need someday."
+  }
+]
