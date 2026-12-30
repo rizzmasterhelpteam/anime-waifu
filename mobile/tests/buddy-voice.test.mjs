@@ -45,6 +45,19 @@ async function start(overrides={},denied=false,style) {
   })}));
   return {lookup,journalLookup,config,status:response.status,body:await response.json()};
 }
+test('each companion has distinct favorites even without memory or lookup', async () => {
+  const picks = {
+    seraphina: ['Anya', 'Sadness', 'Linus'],
+    gothic_red: ['Luffy', 'Miles Morales', 'Enderman'],
+    demon_queen: ['Death Note', 'Batman', 'Ranni'],
+  };
+  for (const character of Object.keys(picks)) {
+    const {config} = await start({character, memoryEnabled:false});
+    for (const [owner, names] of Object.entries(picks)) {
+      for (const name of names) assert.equal(config.systemInstruction.includes(name), owner === character);
+    }
+  }
+});
 test('title lookup is opt-in and independent of memory', async () => {
   const legacy = await start();
   assert.ok(!legacy.config.tools[0].functionDeclarations.some(tool => tool.name === 'lookup_title'));
