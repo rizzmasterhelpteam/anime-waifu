@@ -9,11 +9,14 @@ const source = readFileSync(
   new URL("../../supabase/functions/android-access/index.ts", import.meta.url),
   "utf8",
 ).replace(/^import[^\n]+\n/, "");
-function fixture({ authenticated = true } = {}) {
+function fixture({ authenticated = true, stale = false } = {}) {
   let handler, recorded;
   const db = {
     rpc: async (name, args) => {
       recorded = { name, args };
+      if (name === "android_checked_access") {
+        return {data: stale ? {refreshToken:"private-play-receipt"} : {access:{active:false, remainingSeconds:0}}};
+      }
       return { data: { active: false, remainingSeconds: 0 } };
     },
     from: () => ({
@@ -80,6 +83,7 @@ test("the server selects the signed-in account, ignoring submitted user IDs", as
   const service = fixture();
   const response = await service.request({ userId: "another-user" });
   assert.equal(response.status, 200);
+  assert.equal(service.recorded.name, "android_checked_access");
   assert.equal(service.recorded.args.p_user_id, "actual-user");
   assert.equal((await response.json()).active, false);
 });
@@ -141,4 +145,12 @@ test("journal lookups and markHeard are separate from memory, scoped to authenti
   assert.equal((await service.request({action:"journal",operation:"markHeard",character:"seraphina",payload:{entryDate:"bad-date"}})).status,400);
   assert.equal((await service.request({...input,operation:"generate"})).status,400);
   assert.equal((await service.request({...input,character:"invalid"})).status,400);
+});
+
+test("stale membership waits for Play and never returns a receipt", async () => {
+  const service = fixture({stale:true});
+  const response = await service.request({action:"heartbeat"});
+  assert.equal(response.status, 503);
+  assert.doesNotMatch(await response.text(), /private-play-receipt/);
+  assert.equal(service.recorded.name, "android_checked_access");
 });

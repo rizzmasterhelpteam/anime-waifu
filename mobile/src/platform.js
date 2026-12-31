@@ -249,6 +249,7 @@ export async function loadRuntime() {
               expressionSequence: true,
               remindersEnabled:isAndroid && reminderContext.options.enabled && Boolean(reminderContext.user),
               timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone,
+              catalogVersion:1,
               journalVersion:msg.journalVersion,
               journalReconnect:msg.journalReconnect,
           };
@@ -265,6 +266,19 @@ export async function loadRuntime() {
             }
           }
           return {ok:true,...(await api("companion-voice",options))};
+        }
+        if (msg.type === "WAIFU_LOOKUP_TITLE") {
+          if (currentCharacter !== msg.character) return {status:"unavailable"};
+          const {title, category, spoilers} = msg.args || {};
+          if (typeof title !== "string" || title.length > 120) return {status:"invalid"};
+          const url = new URL("https://anime-waifu-tawny.vercel.app/api/lookup-title");
+          url.searchParams.set("title", title.trim());
+          if (category) url.searchParams.set("category", category);
+          if (spoilers === true) url.searchParams.set("spoilers", "true");
+          const response = await fetch(url, {signal:AbortSignal.timeout(4500), credentials:"omit"});
+          if (response.status === 400) return {status:"invalid"};
+          if (!response.ok) return {status:"unavailable"};
+          return await response.json();
         }
         if (msg.type === "WAIFU_LOOKUP_JOURNAL") {
           if (currentCharacter !== msg.character) return { ok:false, match:null };

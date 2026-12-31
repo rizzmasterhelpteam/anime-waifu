@@ -315,6 +315,7 @@ async function audioAndCallChecks(){
  const runtimeMessage=context.chrome.runtime.sendMessage;
  context.chrome.runtime.sendMessage=async msg=>{
   if(msg.type==='CLOUD_VOICE_TOKEN')tokenRequests.push(msg);
+  if(msg.type==='WAIFU_LOOKUP_TITLE')return {status:msg.args.title==='Inception'?'found':'missing'};
   if(msg.type==='WAIFU_LOOKUP_JOURNAL')return {ok:true,match:{entryDate:'2026-12-02',headline:'Amber camellia',detail:'Sprout by cistern.'}};
   if(msg.type==='WAIFU_MARK_JOURNAL_HEARD'){markHeardCalls.push(msg);return {ok:true,marked:true};}
   if(msg.type==='WAIFU_SAVE_MEMORY_NOTE')throw Error('Journal lookup must not use personal memory channel');
@@ -541,6 +542,8 @@ async function audioAndCallChecks(){
  assert.equal(micRequests,2,'A network reconnect must not request microphone permission');
  await receive({setupComplete:{}});
  assert(!socket.sent.some(packet=>packet.clientContent),'A reconnect must not greet again');
+ await receive({toolCall:{functionCalls:[{id:'title-1',name:'lookup_title',args:{title:'Inception'}}]}});
+ assert.equal(socket.sent.at(-1).toolResponse.functionResponses[0].response.status,'found');
  await receive({toolCall:{functionCalls:[{id:'jlook-1',name:'lookup_character_journal',args:{query:'amber camellia'}}]}});
  assert.equal(socket.sent.at(-1).toolResponse.functionResponses[0].name,'lookup_character_journal');
  assert.equal(socket.sent.at(-1).toolResponse.functionResponses[0].response.match.entryDate,'2026-12-02');

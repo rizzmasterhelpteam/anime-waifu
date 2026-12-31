@@ -36,8 +36,14 @@ const encode=(bytes:Uint8Array)=>btoa(String.fromCharCode(...bytes)).replaceAll(
 const text=(value:unknown)=>encode(new TextEncoder().encode(JSON.stringify(value)));
 let oauth:{token:string;expires:number}|undefined;
 
+let tokenRefresh: Promise<string> | undefined;
 async function googleToken(){
   if(oauth&&oauth.expires>Date.now()+60000)return oauth.token;
+  // A burst of checks on one warm worker needs only one Play OAuth exchange.
+  tokenRefresh ??= requestGoogleToken().finally(() => { tokenRefresh = undefined; });
+  return tokenRefresh;
+}
+async function requestGoogleToken(){
   const raw=Deno.env.get('GOOGLE_PLAY_SERVICE_ACCOUNT');
   if(!raw)throw Error('Google Play billing is awaiting configuration.');
   const key=JSON.parse(raw),now=Math.floor(Date.now()/1000);
@@ -178,31 +184,40 @@ Deno.serve(async req=>{
         if(commerce&&plan&&!plan.purchase_token.startsWith('complimentary:')&&Date.parse(plan.verified_at)<Date.now()-120000)
           await verify(plan.purchase_token,data.user.id,db,true);
       }
-      const result=await db.rpc('android_commerce',{p_user:data.user.id});
+      const onboardingEnabled = Boolean(commerce && Deno.env.get('ANDROID_ONBOARDING_ENABLED')==='true' && Deno.env.get('GEMINI_API_KEY'));
+      const [result, progress] = await Promise.all([
+        db.rpc('android_commerce',{p_user:data.user.id}),
+        onboardingEnabled
+          ? db.from('buddy_onboarding').select('completed_at').eq('user_id',data.user.id).maybeSingle()
+          : null,
+      ]);
       if(result.error)throw Error('Membership could not be checked.');
-      let onboardingEnabled=false,onboardingComplete=false;
-      if(commerce && Deno.env.get('ANDROID_ONBOARDING_ENABLED')==='true' && Deno.env.get('GEMINI_API_KEY')){
-        const progress=await db.from('buddy_onboarding').select('completed_at').eq('user_id',data.user.id).maybeSingle();
-        if(progress.error)return json({error:'Onboarding status is unavailable.'},503);
-        onboardingEnabled=true;
-        onboardingComplete=Boolean(progress.data?.completed_at);
-      }
+      if(progress?.error)return json({error:'Onboarding status is unavailable.'},503);
+      const onboardingComplete = Boolean(progress?.data?.completed_at);
       return json({commerceVersion:1,checkoutEnabled:commerce,onboardingEnabled,onboardingComplete,...result.data});
     }
+    if(input.sessionId!=null&&!/^[0-9a-f-]{36}$/i.test(input.sessionId))return json({error:'Invalid session.'},400);
+    const args = {
+      p_user_id:data.user.id, p_session_id:input.sessionId||null,
+      p_meter:input.action==='heartbeat', p_end:input.action==='end',
+    };
+    const billingConfigured = Boolean(Deno.env.get('GOOGLE_PLAY_SERVICE_ACCOUNT'));
+    const accessError = (message:string) => json({error:message.includes('another device')
+      ? 'Voice is already connected on another device.' : 'Membership could not be checked.'},409);
     if(input.action==='verify'){
       if(typeof input.purchaseToken!=='string'||input.purchaseToken.length<10)return json({error:'Invalid purchase token.'},400);
       await verify(input.purchaseToken,data.user.id,db,commerce);
     }else{
-      const existing=await db.from('android_memberships').select('purchase_token,verified_at').eq('user_id',data.user.id).maybeSingle();
-      if(existing.error)throw Error('Membership could not be checked.');
-      // This marker can only be written by a server administrator. It is not a Play receipt.
-      const isComplimentary=existing.data?.purchase_token==='complimentary:'+data.user.id;
-      if(existing.data&&!isComplimentary&&Date.parse(existing.data.verified_at)<Date.now()-120000)await verify(existing.data.purchase_token,data.user.id,db,commerce);
+      const checked = await db.rpc('android_checked_access',args);
+      if(checked.error)return accessError(checked.error.message);
+      // Only the nested access object can be sent to the phone.
+      if(checked.data?.access)return json({...checked.data.access,billingConfigured});
+      if(!checked.data?.refreshToken)throw Error('Membership could not be checked.');
+      await verify(checked.data.refreshToken,data.user.id,db,commerce);
     }
-    if(input.sessionId!=null&&!/^[0-9a-f-]{36}$/i.test(input.sessionId))return json({error:'Invalid session.'},400);
-    const result=await db.rpc('android_voice_access',{p_user_id:data.user.id,p_session_id:input.sessionId||null,p_meter:input.action==='heartbeat',p_end:input.action==='end'});
-    if(result.error)return json({error:result.error.message.includes('another device')?'Voice is already connected on another device.':'Membership could not be checked.'},409);
-    return json({...result.data,billingConfigured:Boolean(Deno.env.get('GOOGLE_PLAY_SERVICE_ACCOUNT'))});
+    const result=await db.rpc('android_voice_access',args);
+    if(result.error)return accessError(result.error.message);
+    return json({...result.data,billingConfigured});
   }catch(error){
     const message=error instanceof Error?error.message:'Membership verification failed.';
     const safe=/^(Google Play|This (subscription|purchase)|Payment is verified|Your purchase|Membership|Account deletion)/.test(message)?message:'Membership verification failed. Please try again.';

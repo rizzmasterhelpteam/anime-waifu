@@ -24,9 +24,9 @@ async function start(overrides={},denied=false,style) {
     Deno:{serve:fn=>serve=fn,env:{get:()=> 'https://test.invalid'}},
     fetch:async (url,options)=>{
       if(url.endsWith('/auth/v1/user'))return Response.json({id:'signed-in',user_metadata:{buddy_language_style:style}});
-      if(url.endsWith('/android_voice_access')){
+      if(url.endsWith('/android_start_voice')){
         assert.equal(JSON.parse(options.body).p_user_id,'signed-in');
-        return Response.json({active:true,expiresAt:new Date(Date.now()+3600000).toISOString(),remainingSeconds:60});
+        return Response.json({allowed:true});
       }
       if(url.endsWith('/consume_companion_voice_quota'))return Response.json({allowed:true});
       if(url.endsWith('/buddy_memory')){
@@ -45,6 +45,27 @@ async function start(overrides={},denied=false,style) {
   })}));
   return {lookup,journalLookup,config,status:response.status,body:await response.json()};
 }
+test('each companion has distinct favorites even without memory or lookup', async () => {
+  const picks = {
+    seraphina: ['Anya', 'Sadness', 'Linus'],
+    gothic_red: ['Luffy', 'Miles Morales', 'Enderman'],
+    demon_queen: ['Death Note', 'Batman', 'Ranni'],
+  };
+  for (const character of Object.keys(picks)) {
+    const {config} = await start({character, memoryEnabled:false});
+    for (const [owner, names] of Object.entries(picks)) {
+      for (const name of names) assert.equal(config.systemInstruction.includes(name), owner === character);
+    }
+  }
+});
+test('title lookup is opt-in and independent of memory', async () => {
+  const legacy = await start();
+  assert.ok(!legacy.config.tools[0].functionDeclarations.some(tool => tool.name === 'lookup_title'));
+  const {config} = await start({catalogVersion:1, memoryEnabled:false});
+  const tool = config.tools[0].functionDeclarations.find(tool => tool.name === 'lookup_title');
+  assert.equal(tool.behavior, 'BLOCKING');
+  assert.match(config.systemInstruction, /explicitly wants unrestricted spoilers/);
+});
 test('greeting receives the recap and scoped tools',async()=>{
   const {lookup,config,status}=await start();
   assert.equal(status,200);

@@ -1093,12 +1093,16 @@
        const {action,expression,nextExpression} = tool.args;
        tool.args = {action,expression,nextExpression};
      }
+     const catalogTool = tool.name === "lookup_title";
      const journalTool = tool.name === "lookup_character_journal";
      const memoryTool = ["remember_user_note","search_memory","forget_memory","schedule_reminder"].includes(tool.name);
      const writeKey = tool.name === "remember_user_note" ? "memoryWriteUsed" : tool.name === "schedule_reminder" ? "reminderUsed" : null;
      const duplicateWrite = writeKey && c[writeKey];
      if (writeKey) c[writeKey] = true;
-     const resultPromise = duplicateWrite ? Promise.resolve({saved:false,error:"Already handled a request of this type this turn."}) : journalTool
+     const resultPromise = duplicateWrite ? Promise.resolve({saved:false,error:"Already handled a request of this type this turn."}) : catalogTool
+       ? deadline(deliver(s, "WAIFU_LOOKUP_TITLE", { args:tool.args }), 5000, "CATALOG_TIMEOUT")
+           .then(result => result?.status ? result : {status:"unavailable"}, () => ({status:"unavailable"}))
+       : journalTool
        ? deadline(message(s, "WAIFU_LOOKUP_JOURNAL", { args:tool.args }), 4000, "JOURNAL_TIMEOUT")
            .then(({ok,...result}) => result, () => ({ match:null, error:"Journal lookup unavailable" }))
        : memoryTool
@@ -1108,7 +1112,7 @@
      resultPromise.then(result => {
        if (session !== s || s.connection !== c || !c.pendingTools.delete(tool.id)) return;
        send(c, { toolResponse: { functionResponses: [
-         { id: tool.id, name: tool.name, response: tool.name === requestTool || memoryTool || journalTool ? result : { ...result, scheduling: "SILENT" } }
+         { id: tool.id, name: tool.name, response: tool.name === requestTool || memoryTool || journalTool || catalogTool ? result : { ...result, scheduling: "SILENT" } }
        ] } });
      }).catch(() => {});
    }

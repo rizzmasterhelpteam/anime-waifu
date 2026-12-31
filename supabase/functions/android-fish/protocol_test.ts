@@ -121,7 +121,7 @@ Deno.test("same user gets Fish only with supported version and explicit model", 
           body: JSON.stringify({
             character,
             liveModel,
-            memoryEnabled: memory, memoryNotes:true,
+            memoryEnabled: memory, memoryNotes:true, catalogVersion:1,
             memoryVersion: 2,
             motionVersion: 4,
             androidVersionCode,
@@ -139,6 +139,8 @@ Deno.test("same user gets Fish only with supported version and explicit model", 
     }
     assert.equal(quota, 2);
     const fresh = await (await start(4,fishModel,true)).json();
+    assert.ok(configure(fresh).session.tools.some(t=>t.name==="lookup_title"));
+    assert.match(fresh.instructions,/Anya/);
     assert.equal(fresh.unresolved,true);
     assert.equal(fresh.openingMood,"annoyed");
     assert.equal(fresh.memoryRevision,"private-revision");
@@ -257,13 +259,13 @@ Deno.test("ordinary conversation can update recall without a gesture, transcript
 
 Deno.test("legacy mobile Gemini checks membership even without memory",async()=>{
   const old=globalThis.fetch;
-  const names=["SUPABASE_URL","SUPABASE_ANON_KEY","SUPABASE_SERVICE_ROLE_KEY","ANDROID_COMMERCE_ENABLED"];
+  const names=["SUPABASE_URL","SUPABASE_ANON_KEY","SUPABASE_SERVICE_ROLE_KEY","ANDROID_COMMERCE_ENABLED","GEMINI_API_KEY"];
   const before=names.map(k=>Deno.env.get(k));
   try{
     names.forEach(k=>Deno.env.set(k,"test"));
     globalThis.fetch=async url=>{
       if(String(url).endsWith("/auth/v1/user"))return Response.json({id:"test-user"});
-      if(String(url).endsWith("/rpc/android_voice_access"))return Response.json({active:false,remainingSeconds:500});
+      if(String(url).endsWith("/rpc/android_start_voice"))return Response.json({membershipRequired:true});
       throw Error("Unexpected network request");
     };
     const result=await voiceSession(new Request("https://local.test",{method:"POST",headers:{authorization:"Bearer test"},
