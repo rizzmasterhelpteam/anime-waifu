@@ -1,5 +1,5 @@
 export const fishModel = "fish-audio/realtime-1-mini";
-const voices: Record<string, string> = {
+export const voices: Record<string, string> = {
   seraphina: "35bbb5005e8f48b48ebc116fc8862992", // Aria
   gothic_red: "8f2c6629d09b4fbb8fde16b2aee5274c", // Poppy
   demon_queen: "da05ae30d8c0428eb47498df524e448c", // Claire

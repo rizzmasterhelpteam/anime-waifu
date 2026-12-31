@@ -1,3 +1,4 @@
+import { connectLive3 } from "./live3.ts";
 import WebSocketClient from "npm:ws@8.18.3";
 import { bridge, configure, fishModel, recapOnClose } from "./protocol.ts";
 
@@ -34,7 +35,7 @@ export interface VoiceBackend {
   balanceRequest(user: string, id: string, action: string): Promise<Response>;
 }
 
-export function serveFish(req: Request, key: string, backend: VoiceBackend) {
+export function serveFish(req: Request, key: string, backend: VoiceBackend, fishKey?: string) {
   if (Deno.env.get("ANDROID_FISH_ENABLED") === "false") {
     return new Response("Voice disabled", { status: 503 });
   }
@@ -62,6 +63,7 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
     ready = false;
   let audioOut = false, audioIn = false, cue = false;
   let stage = "auth", leaseAware = false;
+  let duplex: ReturnType<typeof connectLive3> | undefined;
   let upstream: WebSocketClient | undefined;
   let adapter: ReturnType<typeof bridge> | undefined;
   let beat: ReturnType<typeof setTimeout> | undefined;
@@ -112,6 +114,7 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
       }),
     );
     closed = true;
+    const duplexFlush = duplex?.close();
     clearTimeout(handshake);
     clearTimeout(beat);
     clearTimeout(limit);
@@ -132,6 +135,7 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
       } finally {
         try { upstream?.close(); } catch { /* already closed */ }
       }
+      await duplexFlush;
       await saving;
     })().catch(() => {});
     track(flush);
@@ -278,7 +282,6 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
       if (!closed) track(saving);
       return true;
     };
-    adapter = bridge(session, (data) => upstream?.send(JSON.stringify(data)), send, checkpoint);
     stage = "access";
     call = await leaseId(proof);
     const access = await balance("check");
@@ -293,6 +296,31 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
       await balance("end", access.sessionId);
       if (closed) return;
     }
+    // Railway supplies the direct Fish credential. The legacy Supabase
+    // entry point for older installations uses its original transport.
+    if (fishKey) {
+      stage = "live3_connect";
+      duplex = connectLive3(session, fishKey, key, {
+        app(frame) {
+          if (!ready || closed) return;
+          if (frame.serverContent?.modelTurn) audioOut = true;
+          if (frame.toolCall) cue = true;
+          send(frame);
+        },
+        checkpoint,
+        fail(reason, renew) {
+          if (closed) return;
+          stage = reason;
+          stop(renew ? 4012 : 4010);
+        },
+      }, () => {
+        if (closed || metering) return;
+        stage = "meter";
+        tick(session.journalOpening, session.openingMood);
+      });
+      return;
+    }
+    adapter = bridge(session, (data) => upstream?.send(JSON.stringify(data)), send, checkpoint);
     const setup = configure(session);
     const { journalOpening } = session;
     if (closed) return;
@@ -386,7 +414,8 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend) {
       } else if (ready) {
         lastInput = Date.now();
         if (frame.realtimeInput?.audio?.data) audioIn = true;
-        adapter?.fromApp(frame);
+        if (duplex) duplex.fromApp(frame);
+        else adapter?.fromApp(frame);
       }
     } catch {
       stop(4003);
