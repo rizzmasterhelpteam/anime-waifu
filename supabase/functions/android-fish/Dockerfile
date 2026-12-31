@@ -1,6 +1,6 @@
 FROM denoland/deno:2.5.6
 WORKDIR /app
-COPY railway.ts relay.ts protocol.ts ./
+COPY lab.ts railway.ts relay.ts protocol.ts ./
 RUN deno cache railway.ts
 USER deno
 EXPOSE 8080

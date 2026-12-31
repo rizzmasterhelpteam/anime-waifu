@@ -1,3 +1,4 @@
+import { serveLab } from "./lab.ts";
 import { serveFish, type VoiceBackend } from "./relay.ts";
 
 const url = Deno.env.get("SUPABASE_URL");
@@ -32,6 +33,7 @@ const backend: VoiceBackend = {
 Deno.serve({ port: Number(Deno.env.get("PORT") ?? 8080) }, (req) => {
   const path = new URL(req.url).pathname;
   if (path === "/health") return Response.json({ ok: true });
+  if (path === "/lab") return serveLab(req, key);
   if (path !== "/voice") return new Response(null, { status: 404 });
   return serveFish(req, key, backend);
 });
