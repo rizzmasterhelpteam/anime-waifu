@@ -1,3 +1,4 @@
+import WebSocketClient from "npm:ws@8.18.3";
 import { decode, encode } from "npm:@msgpack/msgpack@3.1.2";
 import { Buffer } from "node:buffer";
 
@@ -19,7 +20,7 @@ export async function serveLab(req: Request, routerKey: string) {
   if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response(null, { status: 400 });
   const { socket, response } = Deno.upgradeWebSocket(req);
   busy = true;
-  let fish: WebSocket | undefined;
+  let fish: WebSocketClient | undefined;
   let style = "";
   let speaking = false;
   let ready = false;
@@ -83,7 +84,7 @@ export async function serveLab(req: Request, routerKey: string) {
     }
   }
   function connect(voice: string) {
-    const stream = new WebSocket("wss://api.fish.audio/v1/duplex/converse", {
+    const stream = new WebSocketClient("wss://api.fish.audio/v1/duplex/converse", {
       headers: { Authorization: "Bearer " + fishKey },
     });
     fish = stream;
@@ -94,10 +95,10 @@ export async function serveLab(req: Request, routerKey: string) {
       own_speech: "quiet",
     }));
     stream.onclose = (event) => { if (!ended) fail("Fish connection " + event.code); };
-    stream.onerror = () => fail("Fish connection");
+    stream.onerror = (event) => fail("Fish " + (event.message.match(/\b[1-5]\d\d\b/)?.[0] ?? "connection"));
     stream.onmessage = (message) => {
       try {
-        const event = decode(new Uint8Array(message.data)) as Record<string, any>;
+        const event = decode(new Uint8Array(message.data as ArrayBuffer)) as Record<string, any>;
         if (event.type === "session.started") {
           ready = true;
           send("session.updated");
@@ -147,4 +148,3 @@ export async function serveLab(req: Request, routerKey: string) {
   };
   return response;
 }
-
