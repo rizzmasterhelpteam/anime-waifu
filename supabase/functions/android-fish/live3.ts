@@ -40,8 +40,10 @@ export function conversation(
   let forgotten = false;
   let dirty = false;
   let closed = false;
+  let replyTimeout: ReturnType<typeof setTimeout> | undefined;
   const content = (serverContent: Fields) => app({ serverContent });
   function cancel() {
+    clearTimeout(replyTimeout);
     active?.abort();
     active = undefined;
     const ids = [pending?.id, cueId].filter(Boolean);
@@ -158,6 +160,7 @@ export function conversation(
           if (fields.summary || fields.mood) checkpoint(fields);
         }
         reply = { id: crypto.randomUUID(), started: false, greeting: !text, cue, text: line };
+        replyTimeout = setTimeout(() => hooks.fail("live3_speech_timeout", true), 12000);
         fish({
           type: "reply.text",
           reply_id: reply.id,
@@ -182,6 +185,7 @@ export function conversation(
     async close() {
       if (closed) return;
       closed = true;
+      clearTimeout(replyTimeout);
       active?.abort();
       pending?.finish({ cancelled: true });
       if (session.continuity && dirty && !forgotten) {
@@ -249,6 +253,7 @@ export function conversation(
         });
       } else if (reply && event.reply_id === reply.id) {
         if (event.type === "reply.started" && !reply.started) {
+          clearTimeout(replyTimeout);
           reply.started = true;
           const args = reply.cue;
           if (args?.expression || args?.action) {
@@ -257,6 +262,7 @@ export function conversation(
           }
           content({ outputTranscription: { text: reply.text } });
         } else if (event.type === "reply.interrupted" || event.type === "reply.done") {
+          clearTimeout(replyTimeout);
           if (event.heard_text) {
             remember("assistant", event.heard_text);
             if (reply.greeting && session.continuity) {
