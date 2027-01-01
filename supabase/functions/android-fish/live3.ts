@@ -177,7 +177,9 @@ export function conversation(
           text: line,
           seconds: 0,
           progress: 0,
-          beats: used.has("request_avatar_motion") ? [] : performanceBeats(session, line, result.beats),
+          beats: performanceBeats(session, line, result.beats, cue).map((b) =>
+            used.has("request_avatar_motion") ? { ...b, action: undefined, expression: undefined } : b
+          ),
         };
         replyTimeout = setTimeout(() => hooks.fail("live3_speech_timeout", true), 12000);
         fish({

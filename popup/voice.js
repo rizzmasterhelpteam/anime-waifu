@@ -761,15 +761,72 @@
  // Keep it attached to buffered audio, never to a wall-clock timer.
  function directedRate(track, elapsed, queued, seconds) {
    const beat = track.beat;
-   const age = elapsed - beat.start;
-   const accent = (.018 + beat.intensity * .00045 + beat.aggression * .0002) *
-     Math.sin(Math.min(1, age / 1.25) * Math.PI * 2);
-   const target = Math.min(1.14, Math.max(.86, beat.rate + accent));
+   const target = Math.min(1.18, Math.max(.85, beat.rate));
    // Conserve playback headroom during network jitter.
    const safe = target > 1 ? Math.min(target,1 + Math.max(0,queued-.04)) :
      Math.max(target,1 - Math.max(0, .45-queued));
    const prior = track.rate ?? 1;
    return track.rate = prior + (safe-prior) * Math.min(1,seconds/.09);
+ }
+
+ // Time-domain pitch shifting. A read head moves through the last 55 ms
+ // of speech. When it reaches an edge, crossfade to a phase-matched copy.
+ // History belongs to this reply and is discarded on barge-in.
+ function performPCM(track, input, rate, speed, elapsed) {
+   const beat = track.beat;
+   const dsp = track.dsp ??= {ring:new Float32Array(4096),write:0,delay:rate*.026,
+     blend:0, pitch:1, gain:1, body:0};
+   const {ring} = dsp;
+   const out = new Float32Array(input.length);
+   const age = Math.max(0,elapsed-beat.start);
+   const energy = beat.intensity/100;
+   const rage = beat.aggression/100;
+   const queen = track.owner.character === "demon_queen";
+   const arc = Math.sin(Math.min(1,age/1.15)*Math.PI*2);
+   const lift = beat.pitch + (queen ? -1 : 1)*arc*(.035+.09*energy);
+   const extreme = Math.max(0,(energy-.8)*5);
+   const level = Math.min(2,beat.volume*(1+.12*rage));
+   const fade = Math.round(rate*.006);
+   for(let i=0;i<input.length;i++){
+     const t=age+i/(rate*speed);
+     const tremor=extreme*(.022*Math.sin(38*t)+.055*Math.exp(-((t-.19)**2)/.0006));
+     const target=Math.min(1.8,Math.max(.55,lift+tremor));
+     dsp.pitch+=(target-dsp.pitch)/(rate*.024);
+     dsp.gain+=(level-dsp.gain)/(rate*.018);
+     const w=dsp.write++;
+     ring[w&4095]=input[i];
+     const advance=1-dsp.pitch/speed;
+     dsp.delay+=advance;
+     if(!dsp.blend && (dsp.delay<rate*.009 || dsp.delay>rate*.044)){
+       const low=Math.round(rate*(dsp.delay < rate*.009 ? .027 : .012));
+       const ref=w-Math.round(dsp.delay);
+       let best=Infinity, next=low;
+       for(let lag=low;lag<low+rate*.011;lag+=2){
+         let error=0;
+         for(let j=0;j<fade;j+=4){
+           const diff=ring[(ref-j)&4095]-ring[(w-lag-j)&4095];
+           error+=diff*diff;
+         }
+         if(error<best){best=error;next=lag;}
+       }
+       dsp.next=next;
+       dsp.blend=fade;
+     }
+     let x=w-dsp.delay, k=Math.floor(x);
+     let y=ring[k&4095]*(1-x+k)+ring[(k+1)&4095]*(x-k);
+     if(dsp.blend){
+       dsp.next+=advance;
+       x=w-dsp.next; k=Math.floor(x);
+       const other=ring[k&4095]*(1-x+k)+ring[(k+1)&4095]*(x-k);
+       y+=(other-y)*(1-dsp.blend/fade);
+       if(!--dsp.blend) dsp.delay=dsp.next;
+     }
+     dsp.body+=.09*(y-dsp.body);
+     if(queen && rage>.65) y+=.24*rage*dsp.body;
+     y*=dsp.gain;
+     out[i]=Math.abs(y)<=.8?y:Math.sign(y)*(.8+.18*Math.tanh((Math.abs(y)-.8)/.18));
+   }
+   return out;
  }
 
  function play(s, data, mime, direction) {
@@ -780,7 +837,7 @@
    if (s.nextAudio - s.audio.currentTime > playbackLimitSeconds ||
        isReplayedAudio(s, s.connection, data, pcm, rate)) return;
    const buffer = s.audio.createBuffer(1, pcm.length, rate);
-   buffer.copyToChannel(pcm, 0);
+
    const source = s.audio.createBufferSource();
    source.buffer = buffer;
    const conn = s.connection;
@@ -789,8 +846,8 @@
    const first = conn?.replyAudioStart == null;
    const delay = first && globalThis.WAIFU_REACTIONS ? replyBufferSeconds : .015;
    const track = conn?.fish && globalThis.WAIFU_REACTIONS ? performanceFor(conn) : null;
-   const incoming = track && !track.explicit && !conn.directMotion && direction;
-   const pause = incoming && !first ? Math.min(.25, direction.pauseMs / 1000) : 0;
+   const incoming = track && direction;
+   const pause = incoming && !first ? Math.min(2, direction.pauseMs / 1000) : 0;
    const startAt = Math.max(s.audio.currentTime + delay, s.nextAudio + pause);
    const elapsed = first ? 0 : startAt - conn.replyAudioStart;
    if (incoming) {
@@ -798,28 +855,21 @@
      const face = faceCues.has(direction.expression)
        ? WAIFU_REACTIONS.speechFace(conn.character, direction) : track.beat?.face;
      track.beat = {...direction,face,start:elapsed};
+     if (track.explicit || conn.directMotion) Object.assign(track.beat,{face:null,action:null});
    }
    const beat = track?.beat;
    const speed = beat ? directedRate(track,elapsed,startAt-s.audio.currentTime,buffer.duration)
      : speechRate(conn, elapsed, startAt - s.audio.currentTime);
    if (speed !== 1) source.playbackRate.value = speed;
    const duration = buffer.duration / speed;
-   let gain;
-   if (beat && s.audio.createGain) {
-     gain = s.audio.createGain();
-     const target = Math.min(1.14,beat.volume + beat.aggression*.00045);
-     gain.gain.setValueAtTime(track.gain ?? 1,startAt);
-     gain.gain.linearRampToValueAtTime(target,startAt+Math.min(.025,duration));
-     track.gain = target;
-     source.connect(gain);
-     gain.connect(s.analyser);
-   } else source.connect(s.analyser);
+   const rendered = beat?.pitch ? performPCM(track,pcm,rate,speed,elapsed) : pcm;
+   buffer.copyToChannel(rendered,0);
+   source.connect(s.analyser);
    const effectiveRate = rate * speed;
    s.nextAudio = startAt + duration;
    s.sources.add(source);
    source.onended = () => {
      source.disconnect();
-     gain?.disconnect();
      s.sources.delete(source);
      if (session === s && conn && s.connection === conn) {
        conn.playedDurationSec = (conn.playedDurationSec || 0) + (duration || 0);
@@ -837,14 +887,14 @@
      s.mouthFrames ??= [];
      const track = performanceFor(conn);
      track.start ??= startAt;
-     s.mouthFrames.push({startAt, end:s.nextAudio, pcm, rate:effectiveRate, track, beat});
+     s.mouthFrames.push({startAt, end:s.nextAudio, pcm:rendered, rate:effectiveRate, track, beat});
    }
    if (s.connection) {
      s.connection.replyAudioStart ??= startAt;
      s.connection.replyAudioEnd = s.nextAudio;
      if (globalThis.WAIFU_REACTIONS) {
        s.connection.speechTiming ??= WAIFU_VOICE_AUDIO.speechTiming();
-       s.connection.speechTiming.add(pcm, effectiveRate, startAt);
+       s.connection.speechTiming.add(rendered, effectiveRate, startAt);
      }
      s.connection.startCue?.(startAt);
      if (globalThis.WAIFU_REACTIONS && conn.speechTiming.target(false) != null) {
