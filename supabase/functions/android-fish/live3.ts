@@ -349,6 +349,7 @@ export function connectLive3(
   hooks: Hooks,
   ready: () => void,
   inputRate = 16000,
+  planner: Planner = deepSeek(routerKey),
 ) {
   const voice = voices[session.character];
   if (!voice) throw Error("Unknown voice");
@@ -367,7 +368,7 @@ export function connectLive3(
       for (const part of splitReply(frame, textLimit)) peer.send(encode(part));
     } else peer.send(encode(frame));
   };
-  const call = conversation(session, deepSeek(routerKey), send, hooks, inputRate);
+  const call = conversation(session, planner, send, hooks, inputRate);
   peer.on("open", () =>
     send({
       type: "session.start",

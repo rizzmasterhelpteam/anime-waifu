@@ -18,11 +18,21 @@ export async function serveLab(req: Request, routerKey: string) {
   );
   const inworldLab = new URL(req.url).searchParams.get("engine") === "inworld";
   const digest = Buffer.from(hash).toString("hex");
-  // Temporary device credentials only apply to the Inworld lab.
+  // Device credential remains scoped to Inworld.
   const trial = inworldLab &&
     Date.now() < Date.parse(Deno.env.get("INWORLD_LAB_TRIAL_UNTIL") ?? "") &&
     digest === Deno.env.get("INWORLD_LAB_TRIAL_SHA256");
-  if (digest !== fingerprint && !trial) {
+  const compare = new URL(req.url).searchParams.get("scene");
+  const scene = compare === "anger" ? {
+    line:"You sold my crown for a bag of chips?! Are you kidding me?!",
+    direction:"furious loud angry shouting, sharp explosive attack, yell the final question, no whisper",
+  } : compare === "win" ? {
+    line:"Wait, we won?! Ha ha ha! We actually won!",
+    direction:"stunned, then squeal with joy and burst into breathless laughter",
+  } : undefined;
+  const audition = scene && Date.now() < Date.parse(Deno.env.get("LAB_AUDITION_UNTIL") ?? "") &&
+    digest === Deno.env.get("LAB_AUDITION_SHA256");
+  if (digest !== fingerprint && !trial && !audition) {
     return new Response(null, { status: 401 });
   }
   if (inworldLab) {
@@ -34,7 +44,7 @@ export async function serveLab(req: Request, routerKey: string) {
       return new Response(null, { status: 400 });
     }
     if (!key) return new Response(null, { status: 503 });
-    return inworld(req, key);
+    return inworld(req, key,scene);
   }
   const fishKey = Deno.env.get("FISH_API_KEY");
   if (!fishKey) return new Response(null, { status: 503 });
@@ -129,6 +139,7 @@ export async function serveLab(req: Request, routerKey: string) {
             send("session.updated");
           },
           rate,
+          scene ? async () => ({say:scene.line}) : undefined,
         );
       } else if (ready && event.type === "input_audio_buffer.append") {
         audio(event.audio);
@@ -164,7 +175,7 @@ function directVoice(voice: string, context: string) {
   ].join("\n");
 }
 
-function inworld(req: Request, key: string) {
+function inworld(req: Request, key: string,scene?:{line:string;direction:string}) {
   const { socket, response } = Deno.upgradeWebSocket(req);
   closeCurrentLab?.();
   closeCurrentLab = stop;
@@ -221,7 +232,7 @@ function inworld(req: Request, key: string) {
                 session: {
                   type: "realtime",
                   model: "inworld/models/deepseek-v4-flash-0731",
-                  instructions: directVoice(voice, instructions),
+                  instructions: scene ? "Act the supplied script verbatim. Start with ["+scene.direction+"] then the exact script. No other words." : directVoice(voice, instructions),
                   providerData: {
                     tts: {
                       delivery_mode: "CREATIVE",
@@ -284,7 +295,7 @@ function inworld(req: Request, key: string) {
                 content: [{
                   type: "input_text",
                   text:
-                    "I just beat the final boss with one health point left!",
+                    scene?.line ?? "I just beat the final boss with one health point left!",
                 }],
               },
             }),
