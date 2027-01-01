@@ -1,18 +1,40 @@
+import WS from "npm:ws@8.18.3";
 import { connectLive3 } from "./live3.ts";
 import { voices } from "./protocol.ts";
 import { Buffer } from "node:buffer";
 
-const fingerprint = "5bb45bbc1cf07583297749411c1bc19eed4cc71afb50a16b14578747d26a7c80";
+const fingerprint =
+  "9d356ba955ae04f71c59a79710780ac49d84d40f9068a5bef28b0a45cc47e307";
 let busy = false;
 
 export async function serveLab(req: Request, routerKey: string) {
-  const token = req.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+  const token = req.headers.get("authorization")?.match(
+    /^Bearer ([a-f0-9]{64})$/,
+  )?.[1];
   if (!token) return new Response(null, { status: 401 });
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
-  if (Buffer.from(hash).toString("hex") !== fingerprint) return new Response(null, { status: 401 });
+  const hash = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(token),
+  );
+  if (Buffer.from(hash).toString("hex") !== fingerprint) {
+    return new Response(null, { status: 401 });
+  }
+  if (new URL(req.url).searchParams.get("engine") === "inworld") {
+    const key = Deno.env.get("INWORLD_API_KEY")?.trim().replace(
+      /^Basic\s+/i,
+      "",
+    );
+    if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+      return new Response(null, { status: 400 });
+    }
+    if (!key || busy) return new Response(null, { status: 503 });
+    return inworld(req, key);
+  }
   const fishKey = Deno.env.get("FISH_API_KEY");
   if (!fishKey || busy) return new Response(null, { status: 503 });
-  if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response(null, { status: 400 });
+  if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") {
+    return new Response(null, { status: 400 });
+  }
   const { socket, response } = Deno.upgradeWebSocket(req);
   busy = true;
   let call: ReturnType<typeof connectLive3> | undefined;
@@ -31,7 +53,9 @@ export async function serveLab(req: Request, routerKey: string) {
     socket.close();
   }
   function send(type: string, data = {}) {
-    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type, ...data }));
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type, ...data }));
+    }
   }
   function fail(stage: string) {
     if (ended) return;
@@ -39,47 +63,66 @@ export async function serveLab(req: Request, routerKey: string) {
     stop();
   }
   function audio(data: string) {
-    call?.fromApp({ realtimeInput: { audio: { mimeType: "audio/pcm;rate=" + rate, data } } });
+    call?.fromApp({
+      realtimeInput: { audio: { mimeType: "audio/pcm;rate=" + rate, data } },
+    });
   }
   socket.onclose = stop;
   socket.onerror = stop;
   socket.onmessage = (message) => {
     try {
-      if (typeof message.data !== "string" || message.data.length > 8192) return stop();
+      if (typeof message.data !== "string" || message.data.length > 8192) {
+        return stop();
+      }
       const event = JSON.parse(message.data);
       if (event.type === "session.update" && !call) {
         const voice = event.session.audio.output.voice;
-        const character = Object.keys(voices).find((key) => voices[key] === voice);
+        const character = Object.keys(voices).find((key) =>
+          voices[key] === voice
+        );
         if (!character) return stop();
         if (event.session.audio.input?.format?.rate === 16000) rate = 16000;
         const instructions = event.session.instructions.slice(0, 1500);
-        call = connectLive3({ character, instructions, tools: [] }, fishKey, routerKey, {
-          fail,
-          checkpoint() {},
-          app({ serverContent: content }) {
-            if (!content) return;
-            if (content.inputTranscription) {
-              send("conversation.item.input_audio_transcription.completed", {
-                transcript: content.inputTranscription.text,
-              });
-              send("input_audio_buffer.speech_stopped");
-              send("response.created");
-            }
-            if (content.outputTranscription) {
-              send("response.output_audio_transcript.delta", { delta: content.outputTranscription.text });
-            }
-            if (content.modelTurn) {
-              send("response.output_audio.delta", { delta: content.modelTurn.parts[0].inlineData.data });
-            }
-            if (content.turnComplete) {
-              clearInterval(sampleTimer);
-              send(content.interrupted ? "response.cancelled" : "response.done");
-            }
+        call = connectLive3(
+          { character, instructions, tools: [] },
+          fishKey,
+          routerKey,
+          {
+            fail,
+            checkpoint() {},
+            app({ serverContent: content }) {
+              if (!content) return;
+              if (content.inputTranscription) {
+                send("conversation.item.input_audio_transcription.completed", {
+                  transcript: content.inputTranscription.text,
+                });
+                send("input_audio_buffer.speech_stopped");
+                send("response.created");
+              }
+              if (content.outputTranscription) {
+                send("response.output_audio_transcript.delta", {
+                  delta: content.outputTranscription.text,
+                });
+              }
+              if (content.modelTurn) {
+                send("response.output_audio.delta", {
+                  delta: content.modelTurn.parts[0].inlineData.data,
+                });
+              }
+              if (content.turnComplete) {
+                clearInterval(sampleTimer);
+                send(
+                  content.interrupted ? "response.cancelled" : "response.done",
+                );
+              }
+            },
           },
-        }, () => {
-          ready = true;
-          send("session.updated");
-        }, rate);
+          () => {
+            ready = true;
+            send("session.updated");
+          },
+          rate,
+        );
       } else if (ready && event.type === "input_audio_buffer.append") {
         audio(event.audio);
       } else if (ready && event.type === "response.create" && !sampleTimer) {
@@ -96,6 +139,136 @@ export async function serveLab(req: Request, routerKey: string) {
       }
     } catch {
       fail("Lab protocol");
+    }
+  };
+  return response;
+}
+
+function inworld(req: Request, key: string) {
+  const { socket, response } = Deno.upgradeWebSocket(req);
+  busy = true;
+  let peer: WS | undefined;
+  let ended = false;
+  let ready = false;
+
+  const deadline = setTimeout(stop, 300000);
+  function send(event: object) {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(event));
+    }
+  }
+  function stop() {
+    if (ended) return;
+    ended = true;
+    busy = false;
+    clearTimeout(deadline);
+    peer?.close();
+    socket.close();
+  }
+  function fail(stage: string) {
+    send({ type: "error", stage: "Inworld " + stage });
+    stop();
+  }
+  socket.onclose = socket.onerror = stop;
+  socket.onmessage = ({ data }) => {
+    try {
+      if (typeof data !== "string" || data.length > 12000) return stop();
+      const event = JSON.parse(data);
+      if (!peer && event.type === "session.update") {
+        const voice = event.session.audio.output.voice;
+        if (!["Ashley", "Olivia", "Deborah"].includes(voice)) return stop();
+        const instructions = event.session.instructions.slice(0, 1500);
+        const ws = peer = new WS(
+          "wss://api.inworld.ai/api/v1/realtime/session?protocol=realtime&key=" +
+            crypto.randomUUID(),
+          {
+            headers: { Authorization: "Basic " + key },
+            handshakeTimeout: 9000,
+            maxPayload: 2097152,
+          },
+        );
+        ws.on("error", () => fail("connection"));
+        ws.on("close", () => {
+          if (!ended) fail("closed");
+        });
+        ws.on("message", (raw: Uint8Array) => {
+          try {
+            const msg = JSON.parse(raw.toString());
+            if (msg.type === "session.created") {
+              ws.send(JSON.stringify({
+                type: "session.update",
+                session: {
+                  type: "realtime",
+                  instructions,
+                  output_modalities: ["text", "audio"],
+                  audio: {
+                    input: {
+                      turn_detection: {
+                        type: "semantic_vad",
+                        eagerness: "medium",
+                        create_response: true,
+                        interrupt_response: true,
+                      },
+                    },
+                    output: { voice, model: "inworld-tts-2" },
+                  },
+                },
+              }));
+            } else if (msg.type === "error") {
+              fail(String(msg.error?.code ?? "session error").slice(0, 60));
+            } else if (msg.type === "session.updated") {
+              ready = true;
+              send({ type: msg.type });
+            } else if (msg.type === "response.done") {
+              if (msg.response?.status === "cancelled") {
+                send({ type: "response.cancelled" });
+              } else if (msg.response?.status === "failed") {
+                fail("response failed");
+              } else send({ type: msg.type });
+            } else if (
+              [
+                "input_audio_buffer.speech_stopped",
+                "conversation.item.input_audio_transcription.completed",
+                "response.created",
+                "response.output_audio.delta",
+                "response.output_audio_transcript.delta",
+                "response.output_audio_transcript.done",
+              ].includes(msg.type)
+            ) send(msg);
+          } catch {
+            fail("protocol");
+          }
+        });
+      } else if (ready && peer) {
+        if (
+          event.type === "input_audio_buffer.append" &&
+          typeof event.audio === "string"
+        ) peer.send(JSON.stringify({ type: event.type, audio: event.audio }));
+        if (event.type === "response.create") {
+          peer.send(
+            JSON.stringify({
+              type: "conversation.item.create",
+              item: {
+                type: "message",
+                role: "user",
+                content: [{
+                  type: "input_text",
+                  text:
+                    "I just beat the final boss with one health point left!",
+                }],
+              },
+            }),
+          );
+          peer.send(
+            JSON.stringify({
+              type: "response.create",
+              response: { output_modalities: ["text", "audio"] },
+            }),
+          );
+        }
+      }
+    } catch {
+      fail("request");
     }
   };
   return response;
