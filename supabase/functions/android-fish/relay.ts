@@ -300,6 +300,9 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend, fish
     // entry point for older installations uses its original transport.
     if (fishKey) {
       stage = "live3_connect";
+      // Cosmetic preference only. Never use app options for access decisions.
+      const style = frame.options.languageStyle;
+      if (style === "aggressive" || style === "default") session.languageStyle = style;
       duplex = connectLive3(session, fishKey, key, {
         app(frame) {
           if (!ready || closed) return;

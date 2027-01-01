@@ -778,19 +778,12 @@
      blend:0, pitch:1, gain:1, body:0};
    const {ring} = dsp;
    const out = new Float32Array(input.length);
-   const age = Math.max(0,elapsed-beat.start);
-   const energy = beat.intensity/100;
+   const fade = Math.round(rate*.006);
    const rage = beat.aggression/100;
    const queen = track.owner.character === "demon_queen";
-   const arc = Math.sin(Math.min(1,age/1.15)*Math.PI*2);
-   const lift = beat.pitch + (queen ? -1 : 1)*arc*(.035+.09*energy);
-   const extreme = Math.max(0,(energy-.8)*5);
-   const level = Math.min(2,beat.volume*(1+.12*rage));
-   const fade = Math.round(rate*.006);
+   const target = Math.max(.98,Math.min(1.10,beat.pitch));
+   const level = Math.min(1.35,beat.volume*(1+.05*rage));
    for(let i=0;i<input.length;i++){
-     const t=age+i/(rate*speed);
-     const tremor=extreme*(.022*Math.sin(38*t)+.055*Math.exp(-((t-.19)**2)/.0006));
-     const target=Math.min(1.8,Math.max(.55,lift+tremor));
      dsp.pitch+=(target-dsp.pitch)/(rate*.024);
      dsp.gain+=(level-dsp.gain)/(rate*.018);
      const w=dsp.write++;
@@ -822,7 +815,7 @@
        if(!--dsp.blend) dsp.delay=dsp.next;
      }
      dsp.body+=.09*(y-dsp.body);
-     if(queen && rage>.65) y+=.24*rage*dsp.body;
+     if(queen && rage>.65) y+=.06*rage*dsp.body;
      y*=dsp.gain;
      out[i]=Math.abs(y)<=.8?y:Math.sign(y)*(.8+.18*Math.tanh((Math.abs(y)-.8)/.18));
    }

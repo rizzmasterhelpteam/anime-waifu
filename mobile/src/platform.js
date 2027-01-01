@@ -261,7 +261,8 @@ export async function loadRuntime() {
               const model = "fish-audio/realtime-1-mini";
               return {ok:true,model,fishAuth:{
                 authorization:"Bearer "+session.access_token,
-                options:{...options,androidVersionCode:versionCode,liveModel:model},
+                options:{...options,androidVersionCode:versionCode,liveModel:model,
+                  languageStyle:session.user?.user_metadata?.buddy_language_style === "aggressive" ? "aggressive" : "default"},
               }};
             }
           }

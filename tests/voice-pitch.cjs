@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const source = require("node:fs").readFileSync(require.resolve("../popup/voice.js"),"utf8");
 const perform = require("node:vm").runInNewContext("("+source.slice(source.indexOf("function performPCM("),source.indexOf("function play(s, data")).trim()+")");
-for (const pitch of [.55,1,1.3,1.8]) for(const speed of [.85,1,1.18]) {
+for (const pitch of [.98,1,1.07,1.10]) for(const speed of [.85,1,1.18]) {
   const track={owner:{character:"demon_queen"},beat:{start:0,intensity:100,aggression:100,volume:2,pitch}};
   let last=0, cycles=0;
   for(let packet=0;packet<100;packet++){
