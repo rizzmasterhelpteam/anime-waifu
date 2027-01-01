@@ -199,7 +199,14 @@
    while (frames[0]?.end <= now) frames.shift();
    const frame = frames[0];
    if (!frame || now < frame.startAt) return {mouthOpen:0, speechFace:null};
-   const {track} = frame;
+   const {track, beat} = frame;
+   if (beat && !beat.played && now >= track.onset) {
+     beat.played = true;
+     if (beat.offset && contextualActions.has(beat.action) && now - (track.lastGesture ?? track.start) >= 1.15) {
+       track.lastGesture = now;
+       void dispatchCue(s, track.owner, {action:beat.action, expression:beat.expression, voiceTurn:true}, "contextual");
+     }
+   }
    const mouthOpen = WAIFU_VOICE_AUDIO.playbackOpening(frames,now);
    const elapsed = now-track.start;
    let change;
@@ -222,7 +229,7 @@
    }
    const speechFace = now >= track.onset
      ? (follow && track.switchAt != null && now >= track.switchAt ? follow : change?.face || track.face) : null;
-   return {mouthOpen,speechFace};
+   return {mouthOpen,speechFace: now >= track.onset && beat?.face || speechFace};
  }
 
  function scheduleReplyCue(s, c) {
@@ -726,7 +733,46 @@
    return Math.min(audio.currentTime, output.contextTime + (performance.now() - output.performanceTime) / 1000);
  }
 
- function play(s, data, mime) {
+ // Match the pitch accent to the spoken reaction. Return to normal speed
+ // between accents so long, real-time replies cannot outrun incoming audio.
+ function speechRate(conn, elapsed, queued) {
+   if (!conn?.fish || !globalThis.WAIFU_REACTIONS) return 1;
+   const track = performanceFor(conn);
+   const face = track.face;
+   const excited = ["laugh","surprised","excited","mad"].includes(face);
+   const soft = ["shy","blush","sad","thinking","concerned"].includes(face);
+   const queen = conn.character === "demon_queen";
+   const accent = queen ? -.08 : conn.character === "gothic_red" ? .105 : .075;
+   const strength = soft ? .45 : excited ? 1.3 : 1;
+   // A rise and fall over the opening phrase. Further accents follow changes
+   // in expression, without a repeating pitch oscillation.
+   if (track.pitchFace !== face) {
+     track.pitchFace = face;
+     track.accentAt = elapsed;
+   }
+   const phase = Math.min(1,(elapsed - track.accentAt) / (soft ? 1.9 : 1.35));
+   const target = accent * strength * Math.sin(phase * Math.PI * 2);
+   const safe = target > 0 ? Math.min(target, Math.max(0, queued - .04)) :
+     Math.max(target, Math.min(0, queued - .45));
+   return 1 + safe;
+ }
+
+ // Fish sends a direction only on the first packet of each phrase.
+ // Keep it attached to buffered audio, never to a wall-clock timer.
+ function directedRate(track, elapsed, queued, seconds) {
+   const beat = track.beat;
+   const age = elapsed - beat.start;
+   const accent = (.018 + beat.intensity * .00045 + beat.aggression * .0002) *
+     Math.sin(Math.min(1, age / 1.25) * Math.PI * 2);
+   const target = Math.min(1.14, Math.max(.86, beat.rate + accent));
+   // Conserve playback headroom during network jitter.
+   const safe = target > 1 ? Math.min(target,1 + Math.max(0,queued-.04)) :
+     Math.max(target,1 - Math.max(0, .45-queued));
+   const prior = track.rate ?? 1;
+   return track.rate = prior + (safe-prior) * Math.min(1,seconds/.09);
+ }
+
+ function play(s, data, mime, direction) {
    const pcm = WAIFU_VOICE_AUDIO.decodePCM(data);
    if (!pcm.length || !s.audio) return;
    const rate = Number(/rate=(\d+)/.exec(mime)?.[1] || 24000);
@@ -737,20 +783,46 @@
    buffer.copyToChannel(pcm, 0);
    const source = s.audio.createBufferSource();
    source.buffer = buffer;
-   source.connect(s.analyser);
    const conn = s.connection;
    // Buffer once per reply, including leading silence. Keep subsequent packets
    // contiguous, even if the network delivers a burst of small fragments.
    const first = conn?.replyAudioStart == null;
    const delay = first && globalThis.WAIFU_REACTIONS ? replyBufferSeconds : .015;
-   const startAt = Math.max(s.audio.currentTime + delay, s.nextAudio);
-   s.nextAudio = startAt + buffer.duration;
+   const track = conn?.fish && globalThis.WAIFU_REACTIONS ? performanceFor(conn) : null;
+   const incoming = track && !track.explicit && !conn.directMotion && direction;
+   const pause = incoming && !first ? Math.min(.25, direction.pauseMs / 1000) : 0;
+   const startAt = Math.max(s.audio.currentTime + delay, s.nextAudio + pause);
+   const elapsed = first ? 0 : startAt - conn.replyAudioStart;
+   if (incoming) {
+     track.owner = conn;
+     const face = faceCues.has(direction.expression)
+       ? WAIFU_REACTIONS.speechFace(conn.character, direction) : track.beat?.face;
+     track.beat = {...direction,face,start:elapsed};
+   }
+   const beat = track?.beat;
+   const speed = beat ? directedRate(track,elapsed,startAt-s.audio.currentTime,buffer.duration)
+     : speechRate(conn, elapsed, startAt - s.audio.currentTime);
+   if (speed !== 1) source.playbackRate.value = speed;
+   const duration = buffer.duration / speed;
+   let gain;
+   if (beat && s.audio.createGain) {
+     gain = s.audio.createGain();
+     const target = Math.min(1.14,beat.volume + beat.aggression*.00045);
+     gain.gain.setValueAtTime(track.gain ?? 1,startAt);
+     gain.gain.linearRampToValueAtTime(target,startAt+Math.min(.025,duration));
+     track.gain = target;
+     source.connect(gain);
+     gain.connect(s.analyser);
+   } else source.connect(s.analyser);
+   const effectiveRate = rate * speed;
+   s.nextAudio = startAt + duration;
    s.sources.add(source);
    source.onended = () => {
      source.disconnect();
+     gain?.disconnect();
      s.sources.delete(source);
      if (session === s && conn && s.connection === conn) {
-       conn.playedDurationSec = (conn.playedDurationSec || 0) + (buffer.duration || 0);
+       conn.playedDurationSec = (conn.playedDurationSec || 0) + (duration || 0);
        tryConfirmJournalHeard(s, conn);
      }
      if (session === s && !s.sources.size) {
@@ -765,14 +837,14 @@
      s.mouthFrames ??= [];
      const track = performanceFor(conn);
      track.start ??= startAt;
-     s.mouthFrames.push({startAt, end:s.nextAudio, pcm, rate, track});
+     s.mouthFrames.push({startAt, end:s.nextAudio, pcm, rate:effectiveRate, track, beat});
    }
    if (s.connection) {
      s.connection.replyAudioStart ??= startAt;
      s.connection.replyAudioEnd = s.nextAudio;
      if (globalThis.WAIFU_REACTIONS) {
        s.connection.speechTiming ??= WAIFU_VOICE_AUDIO.speechTiming();
-       s.connection.speechTiming.add(pcm, rate, startAt);
+       s.connection.speechTiming.add(pcm, effectiveRate, startAt);
      }
      s.connection.startCue?.(startAt);
      if (globalThis.WAIFU_REACTIONS && conn.speechTiming.target(false) != null) {
@@ -1126,7 +1198,7 @@
      }
    }
    for (const part of audioParts) {
-     try { play(s, part.inlineData.data, part.inlineData.mimeType); }
+     try { play(s, part.inlineData.data, part.inlineData.mimeType, content.performanceBeat); }
      catch { diagnostic(s, "audio", "INVALID_PCM", c); }
    }
    if (content?.turnComplete) {
