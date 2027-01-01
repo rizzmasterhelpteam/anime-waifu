@@ -121,6 +121,7 @@ export function deepSeek(key: string): Planner {
         model: "deepseek/deepseek-v4.1-flash-1214",
         provider: { only: ["morph/fp8"], allow_fallbacks: false },
         reasoning: { enabled: false },
+        temperature: 1.3,
         response_format: { type: "json_object" },
         messages,
       }),
