@@ -162,14 +162,14 @@ Deno.test("Opening direction tracks Fish progress without leaking instructions",
     return app.at(-1)?.serverContent.performanceBeat;
   };
   const start = frame();
-  assert.equal(start.rate, 1.08);
+  assert.equal(start.rate, 1.04);
   assert.equal(start.aggression, 25);
   assert.equal(frame(), undefined);
   call.fromFish({ type: "reply.progress", reply_id, spoken_chars: 5 });
   const second = frame();
   assert.equal(second.expression, "smile");
   assert.equal(second.action, undefined);
-  assert.equal(second.pauseMs, 500);
+  assert.equal(second.pauseMs, 0);
   assert.equal(frame(), undefined);
 });
 import { performanceBeats } from "./dialogue.ts";
@@ -192,6 +192,6 @@ Deno.test("Preset, optional beats, clean sibling and timing bounds", () => {
     assert.equal(list.length, 30);
     assert.equal(list[0].aggression, character === "gothic_red" ? 0 : 100);
     assert.equal(list[0].pitch, character === "gothic_red" ? 1.03 : 1.1);
-    assert.equal(list.reduce((s, b) => s + b.pauseMs, 0), 4000);
+    assert.equal(list.reduce((s, b) => s + b.pauseMs, 0), 0);
   }
 });

@@ -303,7 +303,6 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend, fish
       // Cosmetic preference only. Never use app options for access decisions.
       const style = frame.options.languageStyle;
       if (style === "aggressive" || style === "default") session.languageStyle = style;
-      session.acting = frame.options.voiceActing === 1;
       duplex = connectLive3(session, fishKey, key, {
         app(frame) {
           if (!ready || closed) return;

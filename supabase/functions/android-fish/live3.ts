@@ -1,4 +1,3 @@
-import { actingScript, type Actor, fishActor } from "./acting.ts";
 import WebSocketClient from "npm:ws@8.18.3";
 import { decode, encode } from "npm:@msgpack/msgpack@3.1.2";
 import { Buffer } from "node:buffer";
@@ -27,7 +26,6 @@ export function conversation(
   fish: (frame: Fields) => void,
   hooks: Hooks,
   inputRate = 16000,
-  actor?: Actor,
 ) {
   const { app, checkpoint } = hooks;
   let prompt = instructions(session);
@@ -40,7 +38,6 @@ export function conversation(
     id: string;
     started: boolean;
     greeting: boolean;
-    external?: boolean;
     beats: Fields[];
     seconds: number;
     progress: number;
@@ -62,7 +59,7 @@ export function conversation(
     const ids = [pending?.id, cueId].filter(Boolean);
     if (ids.length) app({ toolCallCancellation: { ids } });
     pending?.finish({ cancelled: true });
-    if (reply && !reply.external) fish({ type: "reply.cancel", reply_id: reply.id });
+    if (reply) fish({ type: "reply.cancel", reply_id: reply.id });
     cueId = "";
     reply = undefined;
     content({ interrupted: true, turnComplete: true });
@@ -184,39 +181,6 @@ export function conversation(
             used.has("request_avatar_motion") ? { ...b, action: undefined, expression: undefined } : b
           ),
         };
-        const script = actor && actingScript(line, reply.beats, cue?.expression);
-        if (actor && script && Buffer.byteLength(script) <= 2400) {
-          const current = reply;
-          current.external = true;
-          let started = false;
-          try {
-            await actor(script, signal, (data) => {
-              if (signal.aborted || reply !== current) return;
-              if (!started) {
-                started = true;
-                receive({ type: "reply.started", reply_id: current.id });
-              }
-              receive({ type: "audio", data }, true);
-            });
-          } catch (err) {
-            if (signal.aborted || reply !== current) return;
-            const code = err instanceof Error && /^tts_\d+$/.test(err.message)
-              ? err.message
-              : "tts_unavailable";
-            app({ voiceDelivery: code });
-            if (started) {
-              receive({ type: "reply.interrupted", reply_id: current.id });
-              return;
-            }
-            actor = undefined;
-          }
-          if (signal.aborted || reply !== current) return;
-          if (started) {
-            receive({ type: "reply.done", status: "completed", heard_text: line, reply_id: current.id });
-            return;
-          }
-          current.external = false;
-        }
         replyTimeout = setTimeout(() => hooks.fail("live3_speech_timeout", true), 12000);
         fish({
           type: "reply.text",
@@ -286,71 +250,66 @@ export function conversation(
         }
       }
     },
-    fromFish: receive,
-  };
-  function receive(event: Fields, external = false) {
-    if (closed) return;
-    if (event.type === "turn.speech_started") {
-      if (reply?.external && reply.started) cancel();
-      app({ voiceActivity: { type: "ACTIVITY_START" } });
-    } else if (
-      event.type === "turn.committed" && event.kind === "turn" && event.text?.trim() &&
-      event.turn_id !== lastTurn
-    ) {
-      opening = false;
-      lastTurn = event.turn_id;
-      void answer(event.text.trim().slice(0, 3000), lastTurn);
-    } else if (event.type === "audio" && reply?.started && !!reply.external === external) {
-      // Prefer Fish's spoken character cursor; estimate only when unavailable.
-      const position = reply.progress || reply.seconds * (/[぀-ヿ一-鿿]/u.test(reply.text) ? 6 : 14);
-      let performanceBeat;
-      while (reply.beats.length && reply.beats[0].offset <= position) {
-        performanceBeat = reply.beats.shift();
-      }
-      reply.seconds += event.data.byteLength / 48000;
-      content({
-        ...(performanceBeat ? { performanceBeat } : {}),
-        modelTurn: {
-          parts: [{
-            inlineData: {
-              data: Buffer.from(event.data).toString("base64"),
-              mimeType: "audio/pcm;rate=24000",
-            },
-          }],
-        },
-      });
-    } else if (reply && event.reply_id === reply.id) {
-      if (event.type === "reply.progress" && Number.isFinite(event.spoken_chars)) {
-        reply.progress = Math.max(reply.progress, event.spoken_chars);
-      } else if (event.type === "reply.started" && !reply.started) {
-        clearTimeout(replyTimeout);
-        reply.started = true;
-        const args = reply.cue;
-        if (args?.expression || args?.action) {
-          cueId = crypto.randomUUID();
-          app({ toolCall: { functionCalls: [{ name: "perform_companion_cue", id: cueId, args }] } });
+    fromFish(event: Fields) {
+      if (closed) return;
+      if (event.type === "turn.speech_started") {
+        app({ voiceActivity: { type: "ACTIVITY_START" } });
+      } else if (
+        event.type === "turn.committed" && event.kind === "turn" && event.text?.trim() &&
+        event.turn_id !== lastTurn
+      ) {
+        opening = false;
+        lastTurn = event.turn_id;
+        void answer(event.text.trim().slice(0, 3000), lastTurn);
+      } else if (event.type === "audio" && reply?.started) {
+        // Prefer Fish's spoken character cursor; estimate only when unavailable.
+        const position = reply.progress || reply.seconds * (/[぀-ヿ一-鿿]/u.test(reply.text) ? 6 : 14);
+        let performanceBeat;
+        while (reply.beats.length && reply.beats[0].offset <= position) {
+          performanceBeat = reply.beats.shift();
         }
+        reply.seconds += event.data.byteLength / 48000;
         content({
-          outputTranscription: { text: reply.text },
-          voiceDelivery: reply.external ? "s3-pro" : "live3",
+          ...(performanceBeat ? { performanceBeat } : {}),
+          modelTurn: {
+            parts: [{
+              inlineData: {
+                data: Buffer.from(event.data).toString("base64"),
+                mimeType: "audio/pcm;rate=24000",
+              },
+            }],
+          },
         });
-      } else if (event.type === "reply.interrupted" || event.type === "reply.done") {
-        clearTimeout(replyTimeout);
-        if (event.heard_text) {
-          remember("assistant", event.heard_text);
-          if (reply.greeting && session.continuity) {
-            checkpoint({ openingPattern: greetingPattern(event.heard_text) });
+      } else if (reply && event.reply_id === reply.id) {
+        if (event.type === "reply.progress" && Number.isFinite(event.spoken_chars)) {
+          reply.progress = Math.max(reply.progress, event.spoken_chars);
+        } else if (event.type === "reply.started" && !reply.started) {
+          clearTimeout(replyTimeout);
+          reply.started = true;
+          const args = reply.cue;
+          if (args?.expression || args?.action) {
+            cueId = crypto.randomUUID();
+            app({ toolCall: { functionCalls: [{ name: "perform_companion_cue", id: cueId, args }] } });
           }
+          content({ outputTranscription: { text: reply.text }, voiceDelivery: "live3" });
+        } else if (event.type === "reply.interrupted" || event.type === "reply.done") {
+          clearTimeout(replyTimeout);
+          if (event.heard_text) {
+            remember("assistant", event.heard_text);
+            if (reply.greeting && session.continuity) {
+              checkpoint({ openingPattern: greetingPattern(event.heard_text) });
+            }
+          }
+          const interrupted = event.type === "reply.interrupted" || event.status !== "completed";
+          if (interrupted && cueId) app({ toolCallCancellation: { ids: [cueId] } });
+          cueId = "";
+          reply = undefined;
+          content({ turnComplete: true, interrupted });
+          if (["failed", "rejected"].includes(event.status)) hooks.fail("speech");
         }
-        const interrupted = event.type === "reply.interrupted" || event.status !== "completed";
-        if (interrupted && cueId) app({ toolCallCancellation: { ids: [cueId] } });
-        cueId = "";
-        reply = undefined;
-        content({ turnComplete: true, interrupted });
-        if (["failed", "rejected"].includes(event.status)) hooks.fail("speech");
       }
-    }
-  }
+    },
+  };
 }
 
 // Fish limits each frame in UTF-8 bytes. Keep all fragments in one utterance.
@@ -408,14 +367,7 @@ export function connectLive3(
       for (const part of splitReply(frame, textLimit)) peer.send(encode(part));
     } else peer.send(encode(frame));
   };
-  const call = conversation(
-    session,
-    deepSeek(routerKey),
-    send,
-    hooks,
-    inputRate,
-    session.acting ? fishActor(fishKey, voice) : undefined,
-  );
+  const call = conversation(session, deepSeek(routerKey), send, hooks, inputRate);
   peer.on("open", () =>
     send({
       type: "session.start",
@@ -423,6 +375,7 @@ export function connectLive3(
       voice: { reference_id: voice },
       turns: { transcription: true, speech_started: true },
       own_speech: "quiet",
+      playback: { delay_ms: 250 },
     }));
   peer.on("error", (error: Error) => {
     const code = error.message.match(/Unexpected server response: (\d{3})/)?.[1];

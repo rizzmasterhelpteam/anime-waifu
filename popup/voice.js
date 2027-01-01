@@ -761,10 +761,12 @@
  // Keep it attached to buffered audio, never to a wall-clock timer.
  function directedRate(track, elapsed, queued, seconds) {
    const beat = track.beat;
-   const target = Math.min(1.18, Math.max(.85, beat.rate));
-   // Conserve playback headroom during network jitter.
-   const safe = target > 1 ? Math.min(target,1 + Math.max(0,queued-.04)) :
-     Math.max(target,1 - Math.max(0, .45-queued));
+   // Protect the audio lead. Rebuild a low buffer gradually instead of
+   // running the next syllable fast and inserting silence between packets.
+   const target = Math.min(1.04, Math.max(.94, beat.rate));
+   const safe = queued < .09 ? Math.min(target,.96) :
+     queued < .18 ? Math.min(target,.99) :
+     queued > .48 ? Math.max(target,1.015) : target;
    const prior = track.rate ?? 1;
    return track.rate = prior + (safe-prior) * Math.min(1,seconds/.09);
  }
@@ -775,17 +777,27 @@
  function performPCM(track, input, rate, speed, elapsed) {
    const beat = track.beat;
    const dsp = track.dsp ??= {ring:new Float32Array(4096),write:0,delay:rate*.026,
-     blend:0, pitch:1, gain:1, body:0};
+     blend:0, pitch:1, gain:1, body:0, presence:0, fast:0, slow:0};
    const {ring} = dsp;
    const out = new Float32Array(input.length);
    const fade = Math.round(rate*.006);
-   const rage = beat.aggression/100;
+   const intensity = Math.max(0,Math.min(1,(beat.intensity-45)/55));
+   const force = Math.max(0,Math.min(1,(beat.force ?? beat.aggression)/100));
+   const weight = intensity * (.24 + .76*force);
    const queen = track.owner.character === "demon_queen";
    const target = Math.max(.98,Math.min(1.10,beat.pitch));
-   const level = Math.min(1.35,beat.volume*(1+.05*rage));
+   const level = Math.min(1.48,beat.volume*(1+.13*weight));
+   const low = 1-Math.exp(-2*Math.PI*850/rate);
+   const high = 1-Math.exp(-2*Math.PI*3500/rate);
    for(let i=0;i<input.length;i++){
-     dsp.pitch+=(target-dsp.pitch)/(rate*.024);
-     dsp.gain+=(level-dsp.gain)/(rate*.018);
+     // Follow syllable attacks, preserving the caller's chosen voice.
+     const xAbs=Math.abs(input[i]);
+     dsp.fast+=(xAbs-dsp.fast)/(rate*(xAbs>dsp.fast ? .006 : .035));
+     dsp.slow+=(xAbs-dsp.slow)/(rate*.14);
+     const stress=Math.min(1,Math.max(0,(dsp.fast-dsp.slow)/(.035+dsp.slow)));
+     const pitch=Math.min(1.10,Math.max(.98,target+weight*(.05*stress-.024)));
+     dsp.pitch+=(pitch-dsp.pitch)/(rate*.024);
+     dsp.gain+=(level*(1+weight*(.30*stress-.10))-dsp.gain)/(rate*.014);
      const w=dsp.write++;
      ring[w&4095]=input[i];
      const advance=1-dsp.pitch/speed;
@@ -814,8 +826,10 @@
        y+=(other-y)*(1-dsp.blend/fade);
        if(!--dsp.blend) dsp.delay=dsp.next;
      }
-     dsp.body+=.09*(y-dsp.body);
-     if(queen && rage>.65) y+=.06*rage*dsp.body;
+     // Bring the vocal presence band forward without lifting hiss or bass.
+     dsp.body+=low*(y-dsp.body);
+     dsp.presence+=high*(y-dsp.presence);
+     y+=weight*(queen?1.05:.8)*(dsp.presence-dsp.body);
      y*=dsp.gain;
      out[i]=Math.abs(y)<=.8?y:Math.sign(y)*(.8+.18*Math.tanh((Math.abs(y)-.8)/.18));
    }
@@ -840,8 +854,7 @@
    const delay = first && globalThis.WAIFU_REACTIONS ? replyBufferSeconds : .015;
    const track = conn?.fish && globalThis.WAIFU_REACTIONS ? performanceFor(conn) : null;
    const incoming = track && direction;
-   const pause = incoming && !first ? Math.min(2, direction.pauseMs / 1000) : 0;
-   const startAt = Math.max(s.audio.currentTime + delay, s.nextAudio + pause);
+   const startAt = Math.max(s.audio.currentTime + delay, s.nextAudio);
    const elapsed = first ? 0 : startAt - conn.replyAudioStart;
    if (incoming) {
      track.owner = conn;
