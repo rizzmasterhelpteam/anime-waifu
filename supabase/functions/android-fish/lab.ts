@@ -5,7 +5,7 @@ import { Buffer } from "node:buffer";
 
 const fingerprint =
   "9d356ba955ae04f71c59a79710780ac49d84d40f9068a5bef28b0a45cc47e307";
-let busy = false;
+let closeCurrentLab: (() => void) | undefined;
 
 export async function serveLab(req: Request, routerKey: string) {
   const token = req.headers.get("authorization")?.match(
@@ -27,16 +27,17 @@ export async function serveLab(req: Request, routerKey: string) {
     if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") {
       return new Response(null, { status: 400 });
     }
-    if (!key || busy) return new Response(null, { status: 503 });
+    if (!key) return new Response(null, { status: 503 });
     return inworld(req, key);
   }
   const fishKey = Deno.env.get("FISH_API_KEY");
-  if (!fishKey || busy) return new Response(null, { status: 503 });
+  if (!fishKey) return new Response(null, { status: 503 });
   if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") {
     return new Response(null, { status: 400 });
   }
   const { socket, response } = Deno.upgradeWebSocket(req);
-  busy = true;
+  closeCurrentLab?.();
+  closeCurrentLab = stop;
   let call: ReturnType<typeof connectLive3> | undefined;
   let ready = false;
   let ended = false;
@@ -48,7 +49,7 @@ export async function serveLab(req: Request, routerKey: string) {
     ended = true;
     clearTimeout(deadline);
     clearInterval(sampleTimer);
-    busy = false;
+    if (closeCurrentLab === stop) closeCurrentLab = undefined;
     call?.close();
     socket.close();
   }
@@ -159,7 +160,8 @@ function directVoice(voice: string, context: string) {
 
 function inworld(req: Request, key: string) {
   const { socket, response } = Deno.upgradeWebSocket(req);
-  busy = true;
+  closeCurrentLab?.();
+  closeCurrentLab = stop;
   let peer: WS | undefined;
   let ended = false;
   let ready = false;
@@ -173,7 +175,7 @@ function inworld(req: Request, key: string) {
   function stop() {
     if (ended) return;
     ended = true;
-    busy = false;
+    if (closeCurrentLab === stop) closeCurrentLab = undefined;
     clearTimeout(deadline);
     peer?.close();
     socket.close();
