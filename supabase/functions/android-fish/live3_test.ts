@@ -140,3 +140,35 @@ Deno.test("Language setting overrides recalled style, Crimson stays clean", () =
     }
   }
 });
+
+Deno.test("Opening direction tracks Fish progress without leaking instructions", async () => {
+  const { call, app, fish } = setup(async () => ({
+    say: "Hey! You win.",
+    cue: { expression: "smile" },
+    beats: [{ at: "Hey", rate: 4, aggression: 99 }, { at: "fake", action: "wave" }, {
+      at: "You",
+      expression: "smile",
+      action: "jump",
+      pauseMs: 500,
+    }],
+  }));
+  call.fromApp({ clientContent: { turnComplete: true } });
+  await next();
+  assert.equal(fish[0].text, "Hey! You win.");
+  const reply_id = fish[0].reply_id;
+  call.fromFish({ type: "reply.started", reply_id });
+  const frame = () => {
+    call.fromFish({ type: "audio", data: new Uint8Array(480) });
+    return app.at(-1)?.serverContent.performanceBeat;
+  };
+  const start = frame();
+  assert.equal(start.rate, 1.1);
+  assert.equal(start.aggression, 25);
+  assert.equal(frame(), undefined);
+  call.fromFish({ type: "reply.progress", reply_id, spoken_chars: 5 });
+  const second = frame();
+  assert.equal(second.expression, "smile");
+  assert.equal(second.action, undefined);
+  assert.equal(second.pauseMs, 250);
+  assert.equal(frame(), undefined);
+});

@@ -7,6 +7,7 @@ import {
   type Fields,
   instructions,
   memoryFields,
+  performanceBeats,
   type Planner,
   type Session,
   spokenLine,
@@ -33,7 +34,16 @@ export function conversation(
   let state = session.unresolved ? "guarded" : "";
   let opening = true;
   let active: AbortController | undefined;
-  let reply: { id: string; started: boolean; greeting: boolean; cue?: Fields; text: string } | undefined;
+  let reply: {
+    id: string;
+    started: boolean;
+    greeting: boolean;
+    beats: Fields[];
+    seconds: number;
+    progress: number;
+    cue?: Fields;
+    text: string;
+  } | undefined;
   let pending: { id: string; name: string; finish: (result: Fields) => void } | undefined;
   let lastTurn = "";
   let cueId = "";
@@ -91,7 +101,8 @@ export function conversation(
     if (!text) {
       messages.push({
         role: "user",
-        content: "Start this new call in English with a fresh opening for the listener. Return say only.",
+        content:
+          "Start this new call in English with a fresh opening for the listener. Include say, cue and beats.",
       });
     }
     const used = new Set<string>();
@@ -144,7 +155,7 @@ export function conversation(
           continue;
         }
         const rawCue = cueOnly ? result.args : result.cue;
-        const cue = turn && !used.has("request_avatar_motion")
+        const cue = !used.has("request_avatar_motion")
           ? allowedArgs(session, "perform_companion_cue", rawCue)
           : undefined;
         if (session.continuity && turn && !forgotten) {
@@ -158,7 +169,16 @@ export function conversation(
           else if (fields.mood && state !== "guarded") state = fields.mood;
           if (fields.summary || fields.mood) checkpoint(fields);
         }
-        reply = { id: crypto.randomUUID(), started: false, greeting: !text, cue, text: line };
+        reply = {
+          id: crypto.randomUUID(),
+          started: false,
+          greeting: !text,
+          cue,
+          text: line,
+          seconds: 0,
+          progress: 0,
+          beats: used.has("request_avatar_motion") ? [] : performanceBeats(session, line, result.beats),
+        };
         replyTimeout = setTimeout(() => hooks.fail("live3_speech_timeout", true), 12000);
         fish({
           type: "reply.text",
@@ -240,7 +260,15 @@ export function conversation(
         lastTurn = event.turn_id;
         void answer(event.text.trim().slice(0, 3000), lastTurn);
       } else if (event.type === "audio" && reply?.started) {
+        // Prefer Fish's spoken character cursor; estimate only when unavailable.
+        const position = reply.progress || reply.seconds * (/[぀-ヿ一-鿿]/u.test(reply.text) ? 6 : 14);
+        let performanceBeat;
+        while (reply.beats.length && reply.beats[0].offset <= position) {
+          performanceBeat = reply.beats.shift();
+        }
+        reply.seconds += event.data.byteLength / 48000;
         content({
+          ...(performanceBeat ? { performanceBeat } : {}),
           modelTurn: {
             parts: [{
               inlineData: {
@@ -251,7 +279,9 @@ export function conversation(
           },
         });
       } else if (reply && event.reply_id === reply.id) {
-        if (event.type === "reply.started" && !reply.started) {
+        if (event.type === "reply.progress" && Number.isFinite(event.spoken_chars)) {
+          reply.progress = Math.max(reply.progress, event.spoken_chars);
+        } else if (event.type === "reply.started" && !reply.started) {
           clearTimeout(replyTimeout);
           reply.started = true;
           const args = reply.cue;
