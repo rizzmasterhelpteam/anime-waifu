@@ -91,8 +91,7 @@ export function conversation(
     if (!text) {
       messages.push({
         role: "user",
-        content:
-          "Start this new call in English with one fresh, short opening for the listener. Return say only.",
+        content: "Start this new call in English with a fresh opening for the listener. Return say only.",
       });
     }
     const used = new Set<string>();
@@ -141,7 +140,7 @@ export function conversation(
         }
         const line = spokenLine(result.say);
         if (!line) {
-          messages.push({ role: "user", content: 'Return only {"say":"your short spoken answer"} now.' });
+          messages.push({ role: "user", content: 'Return only {"say":"your spoken answer"} now.' });
           continue;
         }
         const rawCue = cueOnly ? result.args : result.cue;
@@ -281,6 +280,36 @@ export function conversation(
   };
 }
 
+// Fish limits each frame in UTF-8 bytes. Keep all fragments in one utterance.
+export function* splitReply(frame: Fields, limit: number) {
+  let text = "";
+  let bytes = 0;
+  let first = true;
+  for (const char of frame.text) {
+    const size = Buffer.byteLength(char);
+    if (bytes + size > limit) {
+      yield {
+        type: frame.type,
+        reply_id: frame.reply_id,
+        text,
+        ...(first && frame.for ? { for: frame.for } : {}),
+      };
+      first = false;
+      text = "";
+      bytes = 0;
+    }
+    text += char;
+    bytes += size;
+  }
+  yield {
+    type: frame.type,
+    reply_id: frame.reply_id,
+    text,
+    last: true,
+    ...(first && frame.for ? { for: frame.for } : {}),
+  };
+}
+
 export function connectLive3(
   session: Session,
   fishKey: string,
@@ -297,11 +326,14 @@ export function connectLive3(
     maxPayload: 1048576,
   });
   let started = 0;
+  let textLimit = 1024;
   const send = (frame: Fields) => {
     if (peer.readyState !== WebSocketClient.OPEN || peer.bufferedAmount > 256000) {
       throw Error("Fish unavailable");
     }
-    peer.send(encode(frame));
+    if (frame.type === "reply.text") {
+      for (const part of splitReply(frame, textLimit)) peer.send(encode(part));
+    } else peer.send(encode(frame));
   };
   const call = conversation(session, deepSeek(routerKey), send, hooks, inputRate);
   peer.on("open", () =>
@@ -325,6 +357,7 @@ export function connectLive3(
       const event = decode(data) as Fields;
       if (event.type === "session.started" && !started) {
         started = Date.now();
+        if (event.limits?.max_text_bytes >= 4) textLimit = event.limits.max_text_bytes;
         if (
           (event.audio?.output_sample_rate ?? 24000) !== 24000 ||
           (event.audio?.sample_rate ?? inputRate) !== inputRate

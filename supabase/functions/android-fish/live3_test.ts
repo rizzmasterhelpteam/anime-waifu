@@ -110,3 +110,33 @@ Deno.test("Live 3 ignores stale generations, emits one opening, and keeps only h
   assert.equal(messages[2].at(-2)?.content, "First.");
   call.close();
 });
+
+import { splitReply } from "./live3.ts";
+import { instructions, spokenLine } from "./dialogue.ts";
+import { actingDirection } from "../_shared/character-dialogue.ts";
+
+Deno.test("Long Unicode speech retains every character in one logical reply", () => {
+  const text = "Hello, こんにちは 🌙! ".repeat(180).trim();
+  const parts = [
+    ...splitReply({ type: "reply.text", reply_id: "r", for: "t", text: spokenLine(text) }, 1024),
+  ];
+  assert.ok(parts.length > 1);
+  assert.equal(parts.map((p) => p.text).join(""), text);
+  assert.ok(parts.every((p) => new TextEncoder().encode(p.text).length <= 1024 && p.reply_id === "r"));
+  assert.deepEqual(parts.filter((p) => "last" in p && p.last), [parts.at(-1)]);
+  assert.deepEqual(parts.filter((p) => p.for), [parts[0]]);
+});
+
+Deno.test("Language setting overrides recalled style, Crimson stays clean", () => {
+  for (const character of ["seraphina", "demon_queen", "gothic_red"] as const) {
+    for (const style of ["default", "aggressive"]) {
+      const prompt = instructions({
+        character,
+        tools: [],
+        instructions: "Memory: Aggressive language.\n\n" + actingDirection(character, style),
+      });
+      assert.equal(prompt.includes("Aggressive mode."), style === "aggressive" && character !== "gothic_red");
+      if (character === "gothic_red") assert.match(prompt, /strictly sibling-like/);
+    }
+  }
+});
