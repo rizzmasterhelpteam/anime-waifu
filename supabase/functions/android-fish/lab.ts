@@ -16,10 +16,16 @@ export async function serveLab(req: Request, routerKey: string) {
     "SHA-256",
     new TextEncoder().encode(token),
   );
-  if (Buffer.from(hash).toString("hex") !== fingerprint) {
+  const inworldLab = new URL(req.url).searchParams.get("engine") === "inworld";
+  const digest = Buffer.from(hash).toString("hex");
+  // Temporary device credentials only apply to the Inworld lab.
+  const trial = inworldLab &&
+    Date.now() < Date.parse(Deno.env.get("INWORLD_LAB_TRIAL_UNTIL") ?? "") &&
+    digest === Deno.env.get("INWORLD_LAB_TRIAL_SHA256");
+  if (digest !== fingerprint && !trial) {
     return new Response(null, { status: 401 });
   }
-  if (new URL(req.url).searchParams.get("engine") === "inworld") {
+  if (inworldLab) {
     const key = Deno.env.get("INWORLD_API_KEY")?.trim().replace(
       /^Basic\s+/i,
       "",
