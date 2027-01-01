@@ -214,6 +214,7 @@ function inworld(req: Request, key: string) {
                 type: "session.update",
                 session: {
                   type: "realtime",
+                  model: "inworld/models/deepseek-v4-flash-0731",
                   instructions: directVoice(voice, instructions),
                   providerData: {
                     tts: {
@@ -228,7 +229,7 @@ function inworld(req: Request, key: string) {
                     input: {
                       turn_detection: {
                         type: "semantic_vad",
-                        eagerness: "medium",
+                        eagerness: "low",
                         create_response: true,
                         interrupt_response: true,
                       },
