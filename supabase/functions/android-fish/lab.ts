@@ -604,9 +604,9 @@ function inworld(req: Request, key: string, scene?: AuditionScene) {
                   type: "realtime",
                   model: "inworld/models/deepseek-v4-flash-0731",
                   instructions: activeScene
-                    ? "Act the supplied script verbatim. Start with [" +
+                    ? "Voice actor booth test. Output ONLY [" +
                       activeScene.direction +
-                      "] then the exact script. No other words."
+                      "] followed by a space and the exact target line verbatim. Do not answer it or add extra words."
                     : directVoice(voice, instructions),
                   providerData: {
                     tts: {
@@ -669,8 +669,9 @@ function inworld(req: Request, key: string, scene?: AuditionScene) {
                 role: "user",
                 content: [{
                   type: "input_text",
-                  text: activeScene?.line ??
-                    "I just beat the final boss with one health point left!",
+                  text: activeScene
+                    ? 'Speak this exact line verbatim now:\n"' + activeScene.line + '"'
+                    : "I just beat the final boss with one health point left!",
                 }],
               },
             }),
