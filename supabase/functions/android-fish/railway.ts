@@ -5,7 +5,8 @@ const url = Deno.env.get("SUPABASE_URL");
 const token = Deno.env.get("RELAY_TOKEN");
 const key = Deno.env.get("OPENROUTER_API_KEY");
 const fishKey = Deno.env.get("FISH_API_KEY");
-if (!url || !token || !key || !fishKey) throw Error("Missing voice relay configuration");
+const inworldKey = Deno.env.get("INWORLD_API_KEY")?.trim().replace(/^Basic\s+/i, "");
+if (!url || !token || !key || (!fishKey && !inworldKey)) throw Error("Missing voice relay configuration");
 
 const control = url + "/functions/v1/fish-control";
 const backend: VoiceBackend = {
@@ -36,5 +37,5 @@ Deno.serve({ port: Number(Deno.env.get("PORT") ?? 8080) }, (req) => {
   if (path === "/health") return Response.json({ ok: true });
   if (path === "/lab") return serveLab(req, key);
   if (path !== "/voice") return new Response(null, { status: 404 });
-  return serveFish(req, key, backend, fishKey);
+  return serveFish(req, key, backend, fishKey, inworldKey);
 });

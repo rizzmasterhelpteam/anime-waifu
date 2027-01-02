@@ -1,3 +1,4 @@
+import { connectInworld } from "./inworld.ts";
 import { connectLive3 } from "./live3.ts";
 import WebSocketClient from "npm:ws@8.18.3";
 import { bridge, configure, fishModel, recapOnClose } from "./protocol.ts";
@@ -35,7 +36,13 @@ export interface VoiceBackend {
   balanceRequest(user: string, id: string, action: string): Promise<Response>;
 }
 
-export function serveFish(req: Request, key: string, backend: VoiceBackend, fishKey?: string) {
+export function serveFish(
+  req: Request,
+  key: string,
+  backend: VoiceBackend,
+  fishKey?: string,
+  inworldKey?: string,
+) {
   if (Deno.env.get("ANDROID_FISH_ENABLED") === "false") {
     return new Response("Voice disabled", { status: 503 });
   }
@@ -62,8 +69,8 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend, fish
     metering = false,
     ready = false;
   let audioOut = false, audioIn = false, cue = false;
-  let stage = "auth", leaseAware = false;
-  let duplex: ReturnType<typeof connectLive3> | undefined;
+  let stage = "auth", leaseAware = false, provider = "legacy";
+  let duplex: ReturnType<typeof connectLive3> | ReturnType<typeof connectInworld> | undefined;
   let upstream: WebSocketClient | undefined;
   let adapter: ReturnType<typeof bridge> | undefined;
   let beat: ReturnType<typeof setTimeout> | undefined;
@@ -104,6 +111,7 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend, fish
     console.info(
       JSON.stringify({
         event: "android_fish_close",
+        provider,
         code,
         stage,
         elapsedMs: Date.now() - startedAt,
@@ -296,9 +304,35 @@ export function serveFish(req: Request, key: string, backend: VoiceBackend, fish
       await balance("end", access.sessionId);
       if (closed) return;
     }
-    // Railway supplies the direct Fish credential. The legacy Supabase
-    // entry point for older installations uses its original transport.
+    // Railway prefers Inworld Realtime (Theater mode) when configured, keeping
+    // Fish Live 3 as fallback and leaving Gemini Live 1 untouched on separate routes.
+    if (inworldKey && frame.options.voiceEngine !== "fish") {
+      provider = "inworld";
+      stage = "inworld_connect";
+      const style = frame.options.languageStyle;
+      if (style === "aggressive" || style === "default") session.languageStyle = style;
+      duplex = connectInworld(session, inworldKey, {
+        app(frame) {
+          if (!ready || closed) return;
+          if (frame.serverContent?.modelTurn) audioOut = true;
+          if (frame.toolCall) cue = true;
+          send(frame);
+        },
+        checkpoint,
+        fail(reason, renew) {
+          if (closed) return;
+          stage = reason;
+          stop(renew ? 4012 : 4010);
+        },
+      }, () => {
+        if (closed || metering) return;
+        stage = "meter";
+        tick(session.journalOpening, session.openingMood);
+      });
+      return;
+    }
     if (fishKey) {
+      provider = "live3";
       stage = "live3_connect";
       // Cosmetic preference only. Never use app options for access decisions.
       const style = frame.options.languageStyle;
