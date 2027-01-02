@@ -306,55 +306,37 @@ export function serveFish(
     }
     // Railway prefers Inworld Realtime (Theater mode) when configured, keeping
     // Fish Live 3 as fallback and leaving Gemini Live 1 untouched on separate routes.
-    if (inworldKey && frame.options.voiceEngine !== "fish") {
-      provider = "inworld";
-      stage = "inworld_connect";
+    if ((inworldKey && frame.options.voiceEngine !== "fish") || fishKey) {
       const style = frame.options.languageStyle;
       if (style === "aggressive" || style === "default") session.languageStyle = style;
-      duplex = connectInworld(session, inworldKey, {
-        app(frame) {
+      const duplexHooks = {
+        app(frame: Record<string, any>) {
           if (!ready || closed) return;
           if (frame.serverContent?.modelTurn) audioOut = true;
           if (frame.toolCall) cue = true;
           send(frame);
         },
         checkpoint,
-        fail(reason, renew) {
+        fail(reason: string, renew?: boolean) {
           if (closed) return;
           stage = reason;
           stop(renew ? 4012 : 4010);
         },
-      }, () => {
+      };
+      const onReady = () => {
         if (closed || metering) return;
         stage = "meter";
         tick(session.journalOpening, session.openingMood);
-      });
-      return;
-    }
-    if (fishKey) {
-      provider = "live3";
-      stage = "live3_connect";
-      // Cosmetic preference only. Never use app options for access decisions.
-      const style = frame.options.languageStyle;
-      if (style === "aggressive" || style === "default") session.languageStyle = style;
-      duplex = connectLive3(session, fishKey, key, {
-        app(frame) {
-          if (!ready || closed) return;
-          if (frame.serverContent?.modelTurn) audioOut = true;
-          if (frame.toolCall) cue = true;
-          send(frame);
-        },
-        checkpoint,
-        fail(reason, renew) {
-          if (closed) return;
-          stage = reason;
-          stop(renew ? 4012 : 4010);
-        },
-      }, () => {
-        if (closed || metering) return;
-        stage = "meter";
-        tick(session.journalOpening, session.openingMood);
-      });
+      };
+      if (inworldKey && frame.options.voiceEngine !== "fish") {
+        provider = "inworld";
+        stage = "inworld_connect";
+        duplex = connectInworld(session, inworldKey, duplexHooks, onReady);
+      } else {
+        provider = "live3";
+        stage = "live3_connect";
+        duplex = connectLive3(session, fishKey!, key, duplexHooks, onReady);
+      }
       return;
     }
     adapter = bridge(session, (data) => upstream?.send(JSON.stringify(data)), send, checkpoint);

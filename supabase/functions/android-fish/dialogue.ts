@@ -19,7 +19,7 @@ const delivery: Record<string, string> = {
     "Riha is a brilliant, absurdly self-important demon queen. Catch the loophole in their boast. Use devastatingly specific deadpan humor, dramatic mock outrage or a wickedly clever reversal. Earn each roast. Occasionally let your vanity be the punchline.",
 };
 
-function aggressiveStyle(session: Session) {
+export function aggressiveStyle(session: Session) {
   if (session.character === "gothic_red") return false;
   if (session.languageStyle) return session.languageStyle === "aggressive";
   // Old clients only have the account setting embedded in the prompt.
@@ -151,7 +151,7 @@ ${tools.join("\n")}`,
   ].join("\n\n");
 }
 
-const privateKeys = ["summary", "mood", "cause", "reason", "importance", "takeaway", "secondary"];
+export const privateKeys = ["summary", "mood", "cause", "reason", "importance", "takeaway", "secondary"];
 export function memoryFields(value: Fields) {
   const fields: Fields = {};
   for (const key of privateKeys) {
