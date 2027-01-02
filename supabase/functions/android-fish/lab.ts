@@ -606,7 +606,7 @@ function inworld(req: Request, key: string, scene?: AuditionScene) {
                   instructions: activeScene
                     ? "Voice actor booth test. Output ONLY [" +
                       activeScene.direction +
-                      "] followed by a space and the exact target line verbatim. Do not answer it or add extra words."
+                      "] keeping the literal [ and ] brackets intact, followed by one space and the exact target line verbatim. Never drop the square brackets, never add extra text, and never answer conversationally."
                     : directVoice(voice, instructions),
                   providerData: {
                     tts: {
