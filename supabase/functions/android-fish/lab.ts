@@ -17,6 +17,8 @@ const inworldVoices = new Set([
   "Elizabeth",
   "Pippa",
   "Pixie",
+  "zesty-sprout-3302__design-voice-1bb0774f", // seraphina main
+  "zesty-sprout-3302__design-voice-9181064b", // crimson main
 ]);
 let closeCurrentLab: (() => void) | undefined;
 
@@ -211,6 +213,8 @@ const acting: Record<string, string> = {
 acting.Veronica = acting.Deborah;
 acting.Victoria = acting.Deborah;
 acting.Selene = acting.Deborah;
+acting["zesty-sprout-3302__design-voice-1bb0774f"] = acting.Ashley;
+acting["zesty-sprout-3302__design-voice-9181064b"] = acting.Olivia;
 
 function directVoice(voice: string, context: string) {
   return [context, acting[voice] ?? "",

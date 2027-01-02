@@ -94,10 +94,10 @@ Deno.test("formatCompactContext enforces hard character budget while keeping unr
   assert.ok(ctx.includes("Most recent call recap"));
 });
 
-Deno.test("Inworld voice mapping uses approved champion voices", () => {
-  assert.equal(inworldVoices.seraphina, "Ashley");
-  assert.equal(inworldVoices.gothic_red, "Olivia");
-  assert.equal(inworldVoices.demon_queen, "Veronica");
+Deno.test("Inworld voice mapping uses final approved cast voices", () => {
+  assert.equal(inworldVoices.seraphina, "zesty-sprout-3302__design-voice-1bb0774f");
+  assert.equal(inworldVoices.gothic_red, "zesty-sprout-3302__design-voice-9181064b");
+  assert.equal(inworldVoices.demon_queen, "Selene");
 });
 
 Deno.test("Streaming tag stripper removes bracketed directions across split chunks", () => {
@@ -177,7 +177,7 @@ Deno.test("Inworld adapter separates avatar cues from memory writes and strips p
   );
   assert.equal(adapter.setupEvent.session.providerData.tts.conversational, false);
   assert.equal(adapter.setupEvent.session.providerData.tts.steering_handling, "emit_once");
-  assert.equal(adapter.setupEvent.session.audio.output.voice, "Veronica");
+  assert.equal(adapter.setupEvent.session.audio.output.voice, "Selene");
 
   // verify perform_companion_cue schema exposes avatar fields ONLY (zero memory fields)
   const cueSchema = adapter.setupEvent.session.tools.find((t: Fields) => t.name === "perform_companion_cue");

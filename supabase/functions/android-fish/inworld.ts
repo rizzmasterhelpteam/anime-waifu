@@ -2,9 +2,9 @@ import WS from "npm:ws@8.18.3";
 import { aggressiveStyle, type Fields, memoryFields, privateKeys, type Session } from "./dialogue.ts";
 
 export const inworldVoices: Record<string, string> = {
-  seraphina: "Ashley",
-  gothic_red: "Olivia",
-  demon_queen: "Veronica",
+  seraphina: "zesty-sprout-3302__design-voice-1bb0774f", // seraphina main
+  gothic_red: "zesty-sprout-3302__design-voice-9181064b", // crimson main
+  demon_queen: "Selene",
 };
 
 const MAX_CONTEXT_CHARS = 1600;
