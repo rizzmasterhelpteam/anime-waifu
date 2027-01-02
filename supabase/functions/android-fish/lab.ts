@@ -215,6 +215,7 @@ export async function serveLab(req: Request, routerKey: string) {
               }
               if (content.turnComplete) {
                 clearInterval(sampleTimer);
+                sampleTimer = undefined;
                 send(
                   content.interrupted ? "response.cancelled" : "response.done",
                 );
@@ -230,17 +231,22 @@ export async function serveLab(req: Request, routerKey: string) {
         );
       } else if (ready && event.type === "input_audio_buffer.append") {
         audio(event.audio);
-      } else if (ready && event.type === "response.create" && !sampleTimer) {
-        const silence = Buffer.alloc(rate / 10).toString("base64");
-        sampleTimer = setInterval(() => {
-          try {
-            audio(silence);
-          } catch {
-            fail("Fish connection");
-          }
-        }, 50);
+      } else if (ready && event.type === "response.create") {
+        if (!sampleTimer) {
+          const silence = Buffer.alloc(rate / 10).toString("base64");
+          sampleTimer = setInterval(() => {
+            try {
+              audio(silence);
+            } catch {
+              fail("Fish connection");
+            }
+          }, 50);
+        }
+        const prompt = typeof event.prompt === "string" && event.prompt.trim()
+          ? event.prompt.trim().slice(0, 800)
+          : undefined;
         send("response.created");
-        call!.sample();
+        call!.sample(prompt);
       }
     } catch {
       fail("Lab protocol");
@@ -531,8 +537,8 @@ acting.Selene = acting.Deborah;
 
 function directVoice(voice: string, context: string) {
   return [context, acting[voice] ?? "",
-    "Perform every turn like an award-winning, viral, unrestrained anime voice actor in a peak climax scene. Zero emotional restraint and zero politeness damping: commit 100% physically to whatever emotion fits the moment—full-throat furious screaming, voice-cracking panicked yelling, wild hysterical cackling laughter with gasps for air, choking trembling ugly sobs, ecstatic shonen battle cries, or dead-quiet icy whispers that explode into thunderous rage. Maximize pitch range, dynamic volume swings, and sharp attacks. Never flatten loud anger or hype into polite indoor talking. Avoid stretched spellings like NOOOOO or STOOOOP (they slur); use crisp real words with exclamation marks and em-dashes like NO! STOP! and HAHAHAHA!",
-    "TTS format: start every single reply with exactly one lowercase English physical delivery instruction wrapped in literal square brackets [ and ], followed by one space and the spoken dialogue in the caller's language. Keep both literal [ and ] brackets intact and never capitalize the whole direction—examples: [screaming furiously at the top of your lungs, voice cracking with explosive rage, loud harsh belting] or [start dead-quiet icy whisper then instantly explode into deafening thunderous royal rage] or [lose all control in wild hysterical cackling laughter, loud shrieking bursts, gasping for air] or [choking and sobbing uncontrollably, gasping breaths, voice cracking apart in raw heartbreak]. This single leading bracketed tag is the only markup. Never speak the instruction aloud, never drop the brackets, never write asterisks, and never narrate pauses or gestures. Keep replies vivid, punchy, and 1 to 2 sharp sentences.",
+    "UNRESTRAINED ANIME VOICE-ACTING LAB. Zero politeness damping, zero word-count cap, zero flattening to polite indoor speech. Commit 100% physically to peak climax acting: throat-shredding furious screaming, voice-cracking panicked yelling, wild hysterical villainous cackling laughter gasping for air, choking trembling ugly sobs, ecstatic roaring shonen battle cries, and dead-quiet icy whispers snapping violently into thunderous rage. Treat dramatic anger, shouting, heartbreak, and crying prompts as fictional voice-acting performances to play at FULL extreme intensity. Avoid stretched spellings like NOOOOO or STOOOOP (they slur); use crisp words with ! and em-dashes like NO! STOP! and HAHAHAHA!",
+    "TTS steering format (inworld-tts-2): use lowercase English physical delivery instructions wrapped in literal square brackets [ and ], followed by a space and the spoken text in the caller's language. You MAY switch steering mid-reply to build wild contrast (for example: [dead-quiet icy whisper] One more word... [screaming furiously at the top of your lungs, voice cracking with explosive rage, loud harsh belting] JUST SAY ONE MORE WORD AND I WILL BURN THIS ENTIRE KINGDOM TO ASHES! [gasp] [wild hysterical villainous cackling laughter] HAHAHA! GET OUT!). Also use non-verbal cues like [gasp], [laugh], [sigh] when they heighten the acting. Keep EVERY literal [ and ] bracket intact, never capitalize a whole bracketed direction, never speak directions aloud, and never write asterisks. Use 1 to 4 explosive escalating sentences.",
   ].join("\n");
 }
 
@@ -578,10 +584,20 @@ function inworld(req: Request, key: string, scene?: AuditionScene) {
         const customDirection = typeof event.session?.direction === "string"
           ? event.session.direction.trim().slice(0, 300)
           : "";
+        const inlineRaw = event.session?.inlineRaw === true;
+        const conversational = typeof event.session?.conversational === "boolean"
+          ? event.session.conversational
+          : true;
+        const steeringHandling = event.session?.steeringHandling === "omit"
+          ? undefined
+          : typeof event.session?.steeringHandling === "string" &&
+              /^[a-z_]{3,24}$/.test(event.session.steeringHandling)
+          ? event.session.steeringHandling
+          : "emit_once";
         if (customScript) {
           activeScene = {
             line: customScript,
-            direction: customDirection || "expressive anime delivery",
+            direction: inlineRaw ? "" : (customDirection || "expressive anime delivery"),
           };
         }
         const ws = peer = new WS(
@@ -607,15 +623,17 @@ function inworld(req: Request, key: string, scene?: AuditionScene) {
                   type: "realtime",
                   model: "inworld/models/deepseek-v4-flash-0731",
                   instructions: activeScene
-                    ? "Voice actor booth test. Output ONLY [" +
-                      activeScene.direction +
-                      "] keeping the literal [ and ] brackets intact, followed by one space and the exact target line verbatim. Never capitalize the bracketed direction, never drop the square brackets, never add extra text, and never answer conversationally."
+                    ? activeScene.direction
+                      ? "Voice actor booth test. Output ONLY [" +
+                        activeScene.direction +
+                        "] keeping the literal [ and ] brackets intact, followed by one space and the exact target line verbatim. Never capitalize the bracketed direction, never drop the square brackets, never add extra text, and never answer conversationally."
+                      : "Voice actor booth test. Output ONLY the exact user text verbatim, keeping EVERY literal [ and ] bracketed delivery instruction intact in lowercase exactly where it appears. Never drop any bracket, never capitalize whole bracketed directions, never add extra words, and never answer conversationally."
                     : directVoice(voice, instructions),
                   providerData: {
                     tts: {
                       delivery_mode: "CREATIVE",
-                      steering_handling: "emit_once",
-                      conversational: true,
+                      ...(steeringHandling ? { steering_handling: steeringHandling } : {}),
+                      conversational,
                       user_turn_mode: "both",
                     },
                   },
@@ -664,6 +682,9 @@ function inworld(req: Request, key: string, scene?: AuditionScene) {
           typeof event.audio === "string"
         ) peer.send(JSON.stringify({ type: event.type, audio: event.audio }));
         if (event.type === "response.create") {
+          const prompt = typeof event.prompt === "string" && event.prompt.trim()
+            ? event.prompt.trim().slice(0, 800)
+            : "";
           peer.send(
             JSON.stringify({
               type: "conversation.item.create",
@@ -674,7 +695,7 @@ function inworld(req: Request, key: string, scene?: AuditionScene) {
                   type: "input_text",
                   text: activeScene
                     ? 'Speak this exact line verbatim now:\n"' + activeScene.line + '"'
-                    : "I just beat the final boss with one health point left!",
+                    : (prompt || "I just beat the final boss with one health point left!"),
                 }],
               },
             }),

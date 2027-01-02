@@ -199,9 +199,12 @@ export function conversation(
     }
   }
   return {
-    sample() {
+    sample(text = "I just beat the final boss with one health point left!") {
       opening = false;
-      void answer("I just beat the final boss with one health point left!");
+      const prompt = typeof text === "string" && text.trim()
+        ? text.trim().slice(0, 800)
+        : "I just beat the final boss with one health point left!";
+      void answer(prompt);
     },
     async close() {
       if (closed) return;
