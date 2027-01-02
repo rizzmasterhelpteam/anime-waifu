@@ -176,7 +176,7 @@ export async function serveLab(req: Request, routerKey: string) {
         );
         if (!character) return stop();
         if (event.session.audio.input?.format?.rate === 16000) rate = 16000;
-        const instructions = String(event.session.instructions ?? "").slice(0, 1500);
+        const instructions = String(event.session.instructions ?? "").slice(0, 2500);
         const customScript = typeof event.session.script === "string"
           ? event.session.script.trim().slice(0, 800)
           : "";
@@ -186,7 +186,7 @@ export async function serveLab(req: Request, routerKey: string) {
           {
             character,
             instructions,
-            allowTags: Boolean(rawTags && activeScript),
+            allowTags: rawTags,
             tools: [],
           },
           fishKey,
@@ -521,15 +521,18 @@ function inworldTts2(req: Request, key: string, scene?: AuditionScene) {
 }
 
 const acting: Record<string, string> = {
-  Ashley: "Seraphina, a mischievous best friend. Pull them close with a conspiratorial low aside, jump into bright disbelief, then let warm laughter color the payoff. On tender turns slow down and let the last word soften. Surprise yourself with your own jokes.",
-  Olivia: "Crimson, the irrepressible little sister. Burst in high and bright, accelerate in delighted disbelief, catch your breath, then punch the funniest word. Let mock outrage wobble into a pout before bouncing back. Keep it sweet, clean and strictly familial.",
-  Deborah: "Riha, a brilliantly sarcastic demon queen. Start low and dangerously calm, let one word leap in outraged disbelief, hold a beat, then deliver the verdict in a dry downward snap. Enjoy the absurdity. Roast the boast, never the person's worth. Drop the joke immediately for real distress.",
+  Ashley: "Seraphina, an ultra-expressive anime best friend. Go all-out: sudden drops to hushed conspiracy, explosive gasps, wild hysterical cackling laughter, shattering choked heartbreak, or furious loud yelling when provoked. Contrast dead-quiet stillness with full-throat outbursts.",
+  Olivia: "Crimson, an explosively energetic anime little sister. Pure shonen anime chaos: ecstatic ear-ringing battle cheers, frantic panicked yelling, dramatic wailing breakdowns, razor-sharp bratty outrage, rapid-fire breathless hype. Keep it clean, fun and strictly familial.",
+  Deborah: "Riha, a theatrical unhinged demon queen. Master of extreme contrast: start in an icy dead-quiet whisper, then instantly explode into thunderous royal fury, maniacal villainous cackling laughter, or razor-sharp sarcastic devastation. Own every syllable with zero restraint.",
 };
+acting.Veronica = acting.Deborah;
+acting.Victoria = acting.Deborah;
+acting.Selene = acting.Deborah;
 
 function directVoice(voice: string, context: string) {
   return [context, acting[voice] ?? "",
-    "Perform every turn like an expressive anime dub, including greetings and ordinary replies. React to one actual detail. Carry the previous feeling into the next beat. Choose a fresh emotional arc each time. Give the stressed word a big pitch change, vary pace, then land the final phrase with intention. Contrast breathless excitement with near-silence. Never shout continuously. For genuine pain, use quiet conviction. Respect requests for calmer speech.",
-    "TTS format: start each reply with exactly one short English delivery instruction in square brackets followed by a space and the dialogue in the caller's language. Tailor the direction to the feeling, pitch and pace, e.g. [start low and incredulous, then burst into laughing excitement] or [softly with trembling relief, slowing to a whisper]. This leading instruction is the only markup. Never say stage directions, write asterisks, or narrate a pause or gesture. Use punctuation for real pauses. Keep most replies to one or two vivid sentences. No formulaic follow-up question.",
+    "Perform every turn like an award-winning, viral, unrestrained anime voice actor in a peak climax scene. Zero emotional restraint and zero politeness damping: commit 100% physically to whatever emotion fits the moment—full-throat furious screaming, voice-cracking panicked yelling, wild hysterical cackling laughter with gasps for air, choking trembling ugly sobs, ecstatic shonen battle cries, or dead-quiet icy whispers that explode into thunderous rage. Maximize pitch range, dynamic volume swings, and sharp attacks. Never flatten loud anger or hype into polite indoor talking. Avoid stretched spellings like NOOOOO or STOOOOP (they slur); use crisp real words with exclamation marks and em-dashes like NO! STOP! and HAHAHAHA!",
+    "TTS format: start every single reply with exactly one lowercase English physical delivery instruction wrapped in literal square brackets [ and ], followed by one space and the spoken dialogue in the caller's language. Keep both literal [ and ] brackets intact and never capitalize the whole direction—examples: [screaming furiously at the top of your lungs, voice cracking with explosive rage, loud harsh belting] or [start dead-quiet icy whisper then instantly explode into deafening thunderous royal rage] or [lose all control in wild hysterical cackling laughter, loud shrieking bursts, gasping for air] or [choking and sobbing uncontrollably, gasping breaths, voice cracking apart in raw heartbreak]. This single leading bracketed tag is the only markup. Never speak the instruction aloud, never drop the brackets, never write asterisks, and never narrate pauses or gestures. Keep replies vivid, punchy, and 1 to 2 sharp sentences.",
   ].join("\n");
 }
 
@@ -568,7 +571,7 @@ function inworld(req: Request, key: string, scene?: AuditionScene) {
       if (!peer && event.type === "session.update") {
         const voice = String(event.session?.audio?.output?.voice ?? "");
         if (!inworldVoices.has(voice)) return stop();
-        const instructions = String(event.session?.instructions ?? "").slice(0, 1500);
+        const instructions = String(event.session?.instructions ?? "").slice(0, 2500);
         const customScript = typeof event.session?.script === "string"
           ? event.session.script.trim().slice(0, 800)
           : "";
@@ -606,7 +609,7 @@ function inworld(req: Request, key: string, scene?: AuditionScene) {
                   instructions: activeScene
                     ? "Voice actor booth test. Output ONLY [" +
                       activeScene.direction +
-                      "] keeping the literal [ and ] brackets intact, followed by one space and the exact target line verbatim. Never drop the square brackets, never add extra text, and never answer conversationally."
+                      "] keeping the literal [ and ] brackets intact, followed by one space and the exact target line verbatim. Never capitalize the bracketed direction, never drop the square brackets, never add extra text, and never answer conversationally."
                     : directVoice(voice, instructions),
                   providerData: {
                     tts: {
