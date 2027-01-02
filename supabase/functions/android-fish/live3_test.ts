@@ -195,3 +195,19 @@ Deno.test("Preset, optional beats, clean sibling and timing bounds", () => {
     assert.equal(list.reduce((s, b) => s + b.pauseMs, 0), 0);
   }
 });
+
+Deno.test("spokenLine strips stage tags by default and preserves them only when allowTags is enabled", async () => {
+  const { spokenLine } = await import("./dialogue.ts");
+  assert.equal(
+    spokenLine("[angry][shouting] Put it down! <whisper>Please.</whisper> *sighs*"),
+    "",
+  );
+  assert.equal(
+    spokenLine("[angry][shouting] Put it down! *sighs* (quietly)"),
+    "Put it down!",
+  );
+  assert.equal(
+    spokenLine("[angry][shouting] Put it down! <whisper>Please.</whisper> *sighs* (quietly)", true),
+    "[angry][shouting] Put it down! <whisper>Please.</whisper>",
+  );
+});

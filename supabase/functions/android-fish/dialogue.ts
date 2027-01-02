@@ -4,6 +4,7 @@ export type Session = {
   character: string;
   instructions: string;
   languageStyle?: "default" | "aggressive";
+  allowTags?: boolean;
   continuity?: boolean;
   unresolved?: boolean;
   tools: { name: string; parametersJsonSchema: Fields }[];
@@ -214,9 +215,15 @@ export function deepSeek(key: string): Planner {
   };
 }
 
-export function spokenLine(value: unknown) {
+export function spokenLine(value: unknown, allowTags = false) {
   if (typeof value !== "string") return "";
-  const line = value.replace(/\*[^*]*\*|\[[^\]]*\]|\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
-  if (!line || /[{}<>]|perform_companion_cue|request_avatar_motion|^\w+\s*:\s/i.test(line)) return "";
+  const stripped = allowTags
+    ? value.replace(/\*[^*]*\*|\([^)]*\)/g, " ")
+    : value.replace(/\*[^*]*\*|\[[^\]]*\]|\([^)]*\)/g, " ");
+  const line = stripped.replace(/\s+/g, " ").trim();
+  const forbidden = allowTags
+    ? /[{}]|perform_companion_cue|request_avatar_motion|^\w+\s*:\s/i
+    : /[{}<>]|perform_companion_cue|request_avatar_motion|^\w+\s*:\s/i;
+  if (!line || forbidden.test(line)) return "";
   return line;
 }

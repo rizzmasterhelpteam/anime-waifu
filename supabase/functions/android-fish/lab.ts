@@ -5,7 +5,67 @@ import { Buffer } from "node:buffer";
 
 const fingerprint =
   "9d356ba955ae04f71c59a79710780ac49d84d40f9068a5bef28b0a45cc47e307";
+const inworldVoices = new Set([
+  "Ashley",
+  "Olivia",
+  "Deborah",
+  "Victoria",
+  "Veronica",
+  "Selene",
+  "Serena",
+  "Sarah",
+  "Elizabeth",
+  "Pippa",
+  "Pixie",
+]);
 let closeCurrentLab: (() => void) | undefined;
+
+type AuditionScene = { line: string; direction: string };
+
+function stripWavHeader(chunk: Uint8Array): Uint8Array {
+  if (chunk.length < 12) return chunk;
+  const riff = String.fromCharCode(chunk[0], chunk[1], chunk[2], chunk[3]);
+  const wave = String.fromCharCode(chunk[8], chunk[9], chunk[10], chunk[11]);
+  if (riff !== "RIFF" || wave !== "WAVE") return chunk;
+  const limit = Math.min(chunk.length - 8, 256);
+  for (let i = 12; i <= limit; i++) {
+    if (
+      chunk[i] === 0x64 &&
+      chunk[i + 1] === 0x61 &&
+      chunk[i + 2] === 0x74 &&
+      chunk[i + 3] === 0x61
+    ) {
+      return chunk.subarray(i + 8);
+    }
+  }
+  return chunk.subarray(44);
+}
+
+function createAudioEmitter(send: (type: string, data?: object) => void) {
+  let carry = new Uint8Array(0);
+  return {
+    push(chunk: Uint8Array) {
+      if (!chunk.length) return;
+      const merged = carry.length
+        ? new Uint8Array(carry.length + chunk.length)
+        : chunk;
+      if (carry.length) {
+        merged.set(carry);
+        merged.set(chunk, carry.length);
+      }
+      const evenLen = merged.length & ~1;
+      if (evenLen > 0) {
+        send("response.output_audio.delta", {
+          delta: Buffer.from(merged.subarray(0, evenLen)).toString("base64"),
+        });
+      }
+      carry = merged.length > evenLen ? merged.slice(evenLen) : new Uint8Array(0);
+    },
+    reset() {
+      carry = new Uint8Array(0);
+    },
+  };
+}
 
 export async function serveLab(req: Request, routerKey: string) {
   const token = req.headers.get("authorization")?.match(
@@ -16,26 +76,36 @@ export async function serveLab(req: Request, routerKey: string) {
     "SHA-256",
     new TextEncoder().encode(token),
   );
-  const inworldLab = new URL(req.url).searchParams.get("engine") === "inworld";
+  const url = new URL(req.url);
+  const engine = url.searchParams.get("engine") ?? "fish";
+  const inworldLab = engine === "inworld" || engine === "inworld-tts2";
   const digest = Buffer.from(hash).toString("hex");
   // Device credential remains scoped to Inworld.
-  const trial = inworldLab &&
+  const trial = engine === "inworld" &&
     Date.now() < Date.parse(Deno.env.get("INWORLD_LAB_TRIAL_UNTIL") ?? "") &&
     digest === Deno.env.get("INWORLD_LAB_TRIAL_SHA256");
-  const compare = new URL(req.url).searchParams.get("scene");
-  const scene = compare === "anger" ? {
-    line:"You sold my crown for a bag of chips?! Are you kidding me?!",
-    direction:"furious loud angry shouting, sharp explosive attack, yell the final question, no whisper",
-  } : compare === "win" ? {
-    line:"Wait, we won?! Ha ha ha! We actually won!",
-    direction:"stunned, then squeal with joy and burst into breathless laughter",
-  } : undefined;
-  const audition = scene && Date.now() < Date.parse(Deno.env.get("LAB_AUDITION_UNTIL") ?? "") &&
+  const compare = url.searchParams.get("scene");
+  const auditionFlag = url.searchParams.get("audition") === "1";
+  const scene: AuditionScene | undefined = compare === "anger"
+    ? {
+      line: "You sold my crown for a bag of chips?! Are you kidding me?!",
+      direction:
+        "furious loud angry shouting, sharp explosive attack, yell the final question, no whisper",
+    }
+    : compare === "win"
+    ? {
+      line: "Wait, we won?! Ha ha ha! We actually won!",
+      direction:
+        "stunned, then squeal with joy and burst into breathless laughter",
+    }
+    : undefined;
+  const audition = (Boolean(scene) || auditionFlag) &&
+    Date.now() < Date.parse(Deno.env.get("LAB_AUDITION_UNTIL") ?? "") &&
     digest === Deno.env.get("LAB_AUDITION_SHA256");
   if (digest !== fingerprint && !trial && !audition) {
     return new Response(null, { status: 401 });
   }
-  if (inworldLab) {
+  if (engine === "inworld" || engine === "inworld-tts2") {
     const key = Deno.env.get("INWORLD_API_KEY")?.trim().replace(
       /^Basic\s+/i,
       "",
@@ -44,13 +114,20 @@ export async function serveLab(req: Request, routerKey: string) {
       return new Response(null, { status: 400 });
     }
     if (!key) return new Response(null, { status: 503 });
-    return inworld(req, key,scene);
+    return engine === "inworld-tts2"
+      ? inworldTts2(req, key, scene)
+      : inworld(req, key, scene);
   }
   const fishKey = Deno.env.get("FISH_API_KEY");
   if (!fishKey) return new Response(null, { status: 503 });
   if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") {
     return new Response(null, { status: 400 });
   }
+  if (engine === "fish-tts") {
+    return fishTts(req, fishKey, scene);
+  }
+  if (inworldLab) return new Response(null, { status: 400 });
+
   const { socket, response } = Deno.upgradeWebSocket(req);
   closeCurrentLab?.();
   closeCurrentLab = stop;
@@ -99,9 +176,19 @@ export async function serveLab(req: Request, routerKey: string) {
         );
         if (!character) return stop();
         if (event.session.audio.input?.format?.rate === 16000) rate = 16000;
-        const instructions = event.session.instructions.slice(0, 1500);
+        const instructions = String(event.session.instructions ?? "").slice(0, 1500);
+        const customScript = typeof event.session.script === "string"
+          ? event.session.script.trim().slice(0, 800)
+          : "";
+        const rawTags = event.session.rawTags === true;
+        const activeScript = customScript || scene?.line;
         call = connectLive3(
-          { character, instructions, tools: [] },
+          {
+            character,
+            instructions,
+            allowTags: Boolean(rawTags && activeScript),
+            tools: [],
+          },
           fishKey,
           routerKey,
           {
@@ -139,7 +226,7 @@ export async function serveLab(req: Request, routerKey: string) {
             send("session.updated");
           },
           rate,
-          scene ? async () => ({say:scene.line}) : undefined,
+          activeScript ? async () => ({ say: activeScript }) : undefined,
         );
       } else if (ready && event.type === "input_audio_buffer.append") {
         audio(event.audio);
@@ -162,6 +249,277 @@ export async function serveLab(req: Request, routerKey: string) {
   return response;
 }
 
+function fishTts(req: Request, fishKey: string, scene?: AuditionScene) {
+  const { socket, response } = Deno.upgradeWebSocket(req);
+  closeCurrentLab?.();
+  closeCurrentLab = stop;
+  let ended = false;
+  let ready = false;
+  let voice = "";
+  let defaultScript = scene?.line ?? "";
+  let ttsModel = "s3-pro";
+  let running: AbortController | undefined;
+  const deadline = setTimeout(stop, 300000);
+
+  function send(type: string, data = {}) {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type, ...data }));
+    }
+  }
+  function stop() {
+    if (ended) return;
+    ended = true;
+    clearTimeout(deadline);
+    running?.abort();
+    if (closeCurrentLab === stop) closeCurrentLab = undefined;
+    socket.close();
+  }
+  function fail(stage: string) {
+    if (ended) return;
+    send("error", { stage });
+    stop();
+  }
+  socket.onclose = socket.onerror = stop;
+  socket.onmessage = async ({ data }) => {
+    try {
+      if (typeof data !== "string" || data.length > 12000) return stop();
+      const event = JSON.parse(data);
+      if (event.type === "session.update") {
+        const requested = String(event.session?.audio?.output?.voice ?? "");
+        const character = Object.keys(voices).find((key) =>
+          voices[key] === requested
+        );
+        if (!character) return stop();
+        voice = requested;
+        if (typeof event.session?.script === "string") {
+          defaultScript = event.session.script.trim().slice(0, 800);
+        }
+        const model = event.session?.ttsModel;
+        if (model === "s3-pro" || model === "s2-pro" || model === "s1") {
+          ttsModel = model;
+        }
+        ready = true;
+        send("session.updated");
+      } else if (ready && event.type === "response.create") {
+        const activeScript = typeof event.script === "string" && event.script.trim()
+          ? event.script.trim().slice(0, 800)
+          : defaultScript;
+        if (!activeScript) return fail("Fish TTS missing script");
+        running?.abort();
+        const ctrl = running = new AbortController();
+        send("response.created");
+        send("response.output_audio_transcript.delta", { delta: activeScript });
+        const resp = await fetch("https://api.fish.audio/v1/tts", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + fishKey,
+            "model": ttsModel,
+          },
+          body: JSON.stringify({
+            text: activeScript,
+            reference_id: voice,
+            format: "pcm",
+            sample_rate: 24000,
+            latency: "balanced",
+          }),
+          signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(45000)]),
+        });
+        if (!resp.ok || !resp.body) {
+          const msg = await resp.text().catch(() => "");
+          return fail(`Fish TTS HTTP ${resp.status}: ${msg.slice(0, 140)}`);
+        }
+        const emitter = createAudioEmitter(send);
+        const reader = resp.body.getReader();
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done || ctrl.signal.aborted || ended) break;
+            if (value) emitter.push(value);
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+        }
+        if (!ctrl.signal.aborted && !ended) {
+          send("response.done");
+        }
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      fail("Fish TTS protocol");
+    }
+  };
+  return response;
+}
+
+function inworldTts2(req: Request, key: string, scene?: AuditionScene) {
+  const { socket, response } = Deno.upgradeWebSocket(req);
+  closeCurrentLab?.();
+  closeCurrentLab = stop;
+  let ended = false;
+  let ready = false;
+  let voice = "Ashley";
+  let defaultScript = scene?.line ?? "";
+  let defaultDirection = scene?.direction ?? "";
+  let modelId = "inworld-tts-2";
+  let deliveryMode = "CREATIVE";
+  let speakingRate = 1.0;
+  let running: AbortController | undefined;
+  const deadline = setTimeout(stop, 300000);
+
+  function send(type: string, data = {}) {
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type, ...data }));
+    }
+  }
+  function stop() {
+    if (ended) return;
+    ended = true;
+    clearTimeout(deadline);
+    running?.abort();
+    if (closeCurrentLab === stop) closeCurrentLab = undefined;
+    socket.close();
+  }
+  function fail(stage: string) {
+    if (ended) return;
+    send("error", { stage });
+    stop();
+  }
+  socket.onclose = socket.onerror = stop;
+  socket.onmessage = async ({ data }) => {
+    try {
+      if (typeof data !== "string" || data.length > 12000) return stop();
+      const event = JSON.parse(data);
+      if (event.type === "session.update") {
+        const requested = String(event.session?.audio?.output?.voice ?? "");
+        if (!inworldVoices.has(requested)) return stop();
+        voice = requested;
+        if (typeof event.session?.script === "string") {
+          defaultScript = event.session.script.trim().slice(0, 800);
+        }
+        if (typeof event.session?.direction === "string") {
+          defaultDirection = event.session.direction.trim().slice(0, 300);
+        }
+        if (event.session?.ttsModel === "inworld-tts-2-flash") {
+          modelId = "inworld-tts-2-flash";
+        }
+        if (
+          event.session?.deliveryMode === "CREATIVE" ||
+          event.session?.deliveryMode === "BALANCED" ||
+          event.session?.deliveryMode === "STABLE"
+        ) {
+          deliveryMode = event.session.deliveryMode;
+        }
+        if (
+          typeof event.session?.speakingRate === "number" &&
+          Number.isFinite(event.session.speakingRate)
+        ) {
+          speakingRate = Math.min(1.5, Math.max(0.5, event.session.speakingRate));
+        }
+        ready = true;
+        send("session.updated");
+      } else if (ready && event.type === "response.create") {
+        const activeScript = typeof event.script === "string" && event.script.trim()
+          ? event.script.trim().slice(0, 800)
+          : defaultScript;
+        const activeDirection = typeof event.direction === "string"
+          ? event.direction.trim().slice(0, 300)
+          : defaultDirection;
+        if (!activeScript) return fail("Inworld TTS missing script");
+        const fullText = activeDirection
+          ? `[${activeDirection}] ${activeScript}`
+          : activeScript;
+        running?.abort();
+        const ctrl = running = new AbortController();
+        send("response.created");
+        send("response.output_audio_transcript.delta", { delta: fullText });
+        const resp = await fetch("https://api.inworld.ai/tts/v1/voice:stream", {
+          method: "POST",
+          headers: {
+            "Authorization": "Basic " + key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+          },
+          body: JSON.stringify({
+            text: fullText,
+            voiceId: voice,
+            modelId,
+            deliveryMode,
+            audioConfig: {
+              audioEncoding: "PCM",
+              sampleRateHertz: 24000,
+              speakingRate,
+            },
+          }),
+          signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(45000)]),
+        });
+        if (!resp.ok || !resp.body) {
+          const msg = await resp.text().catch(() => "");
+          return fail(`Inworld TTS HTTP ${resp.status}: ${msg.slice(0, 140)}`);
+        }
+        const emitter = createAudioEmitter(send);
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        let firstChunk = true;
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done || ctrl.signal.aborted || ended) break;
+            buffer += decoder.decode(value, { stream: true });
+            let nl: number;
+            while ((nl = buffer.indexOf("\n")) >= 0) {
+              const line = buffer.slice(0, nl).trim();
+              buffer = buffer.slice(nl + 1);
+              if (!line) continue;
+              const msg = JSON.parse(line);
+              if (msg.error) {
+                return fail(
+                  "Inworld TTS stream: " +
+                    String(msg.error?.message ?? JSON.stringify(msg.error)).slice(0, 120),
+                );
+              }
+              const audioB64 = msg.result?.audioContent ?? msg.audioContent;
+              if (typeof audioB64 === "string" && audioB64) {
+                const raw = Buffer.from(audioB64, "base64");
+                const pcm = firstChunk ? stripWavHeader(raw) : raw;
+                firstChunk = false;
+                emitter.push(pcm);
+              }
+            }
+          }
+          const tail = buffer.trim();
+          if (tail && !ctrl.signal.aborted && !ended) {
+            const msg = JSON.parse(tail);
+            if (msg.error) {
+              return fail(
+                "Inworld TTS stream: " +
+                  String(msg.error?.message ?? JSON.stringify(msg.error)).slice(0, 120),
+              );
+            }
+            const audioB64 = msg.result?.audioContent ?? msg.audioContent;
+            if (typeof audioB64 === "string" && audioB64) {
+              const raw = Buffer.from(audioB64, "base64");
+              const pcm = firstChunk ? stripWavHeader(raw) : raw;
+              firstChunk = false;
+              emitter.push(pcm);
+            }
+          }
+        } finally {
+          await reader.cancel().catch(() => {});
+        }
+        if (!ctrl.signal.aborted && !ended) {
+          send("response.done");
+        }
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      fail("Inworld TTS protocol");
+    }
+  };
+  return response;
+}
+
 const acting: Record<string, string> = {
   Ashley: "Seraphina, a mischievous best friend. Pull them close with a conspiratorial low aside, jump into bright disbelief, then let warm laughter color the payoff. On tender turns slow down and let the last word soften. Surprise yourself with your own jokes.",
   Olivia: "Crimson, the irrepressible little sister. Burst in high and bright, accelerate in delighted disbelief, catch your breath, then punch the funniest word. Let mock outrage wobble into a pout before bouncing back. Keep it sweet, clean and strictly familial.",
@@ -169,19 +527,20 @@ const acting: Record<string, string> = {
 };
 
 function directVoice(voice: string, context: string) {
-  return [context, acting[voice],
+  return [context, acting[voice] ?? "",
     "Perform every turn like an expressive anime dub, including greetings and ordinary replies. React to one actual detail. Carry the previous feeling into the next beat. Choose a fresh emotional arc each time. Give the stressed word a big pitch change, vary pace, then land the final phrase with intention. Contrast breathless excitement with near-silence. Never shout continuously. For genuine pain, use quiet conviction. Respect requests for calmer speech.",
     "TTS format: start each reply with exactly one short English delivery instruction in square brackets followed by a space and the dialogue in the caller's language. Tailor the direction to the feeling, pitch and pace, e.g. [start low and incredulous, then burst into laughing excitement] or [softly with trembling relief, slowing to a whisper]. This leading instruction is the only markup. Never say stage directions, write asterisks, or narrate a pause or gesture. Use punctuation for real pauses. Keep most replies to one or two vivid sentences. No formulaic follow-up question.",
   ].join("\n");
 }
 
-function inworld(req: Request, key: string,scene?:{line:string;direction:string}) {
+function inworld(req: Request, key: string, scene?: AuditionScene) {
   const { socket, response } = Deno.upgradeWebSocket(req);
   closeCurrentLab?.();
   closeCurrentLab = stop;
   let peer: WS | undefined;
   let ended = false;
   let ready = false;
+  let activeScene = scene;
 
   const deadline = setTimeout(stop, 300000);
   function send(event: object) {
@@ -207,9 +566,21 @@ function inworld(req: Request, key: string,scene?:{line:string;direction:string}
       if (typeof data !== "string" || data.length > 12000) return stop();
       const event = JSON.parse(data);
       if (!peer && event.type === "session.update") {
-        const voice = event.session.audio.output.voice;
-        if (!["Ashley", "Olivia", "Deborah"].includes(voice)) return stop();
-        const instructions = event.session.instructions.slice(0, 1500);
+        const voice = String(event.session?.audio?.output?.voice ?? "");
+        if (!inworldVoices.has(voice)) return stop();
+        const instructions = String(event.session?.instructions ?? "").slice(0, 1500);
+        const customScript = typeof event.session?.script === "string"
+          ? event.session.script.trim().slice(0, 800)
+          : "";
+        const customDirection = typeof event.session?.direction === "string"
+          ? event.session.direction.trim().slice(0, 300)
+          : "";
+        if (customScript) {
+          activeScene = {
+            line: customScript,
+            direction: customDirection || "expressive anime delivery",
+          };
+        }
         const ws = peer = new WS(
           "wss://api.inworld.ai/api/v1/realtime/session?protocol=realtime&key=" +
             crypto.randomUUID(),
@@ -232,7 +603,11 @@ function inworld(req: Request, key: string,scene?:{line:string;direction:string}
                 session: {
                   type: "realtime",
                   model: "inworld/models/deepseek-v4-flash-0731",
-                  instructions: scene ? "Act the supplied script verbatim. Start with ["+scene.direction+"] then the exact script. No other words." : directVoice(voice, instructions),
+                  instructions: activeScene
+                    ? "Act the supplied script verbatim. Start with [" +
+                      activeScene.direction +
+                      "] then the exact script. No other words."
+                    : directVoice(voice, instructions),
                   providerData: {
                     tts: {
                       delivery_mode: "CREATIVE",
@@ -294,8 +669,8 @@ function inworld(req: Request, key: string,scene?:{line:string;direction:string}
                 role: "user",
                 content: [{
                   type: "input_text",
-                  text:
-                    scene?.line ?? "I just beat the final boss with one health point left!",
+                  text: activeScene?.line ??
+                    "I just beat the final boss with one health point left!",
                 }],
               },
             }),

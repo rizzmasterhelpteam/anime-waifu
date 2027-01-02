@@ -149,7 +149,7 @@ export function conversation(
           });
           continue;
         }
-        const line = spokenLine(result.say);
+        const line = spokenLine(result.say, session.allowTags);
         if (!line) {
           messages.push({ role: "user", content: 'Return only {"say":"your spoken answer"} now.' });
           continue;
