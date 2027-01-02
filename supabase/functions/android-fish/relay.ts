@@ -69,7 +69,7 @@ export function serveFish(
     metering = false,
     ready = false;
   let audioOut = false, audioIn = false, cue = false;
-  let stage = "auth", leaseAware = false, provider = "legacy";
+  let stage = "auth", leaseAware = false, provider = "legacy", languageStyle = "unset";
   let duplex: ReturnType<typeof connectLive3> | ReturnType<typeof connectInworld> | undefined;
   let upstream: WebSocketClient | undefined;
   let adapter: ReturnType<typeof bridge> | undefined;
@@ -112,6 +112,7 @@ export function serveFish(
       JSON.stringify({
         event: "android_fish_close",
         provider,
+        style: languageStyle,
         code,
         stage,
         elapsedMs: Date.now() - startedAt,
@@ -309,6 +310,7 @@ export function serveFish(
     if ((inworldKey && frame.options.voiceEngine !== "fish") || fishKey) {
       const style = frame.options.languageStyle;
       if (style === "aggressive" || style === "default") session.languageStyle = style;
+      languageStyle = session.languageStyle ?? "unset";
       const duplexHooks = {
         app(frame: Record<string, any>) {
           if (!ready || closed) return;

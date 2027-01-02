@@ -288,26 +288,42 @@ function toolRules(session: Session): string {
   return rules.join("\n");
 }
 
+export function isInworldAggressive(session: Session): boolean {
+  if (session.languageStyle === "aggressive") return true;
+  if (session.languageStyle === "default") return false;
+  return aggressiveStyle(session);
+}
+
 export function inworldInstructions(session: Session): string {
-  const aggressive = aggressiveStyle(session);
-  const register = session.character === "gothic_red"
-    ? "Language: clean, strictly sibling-like, zero adult profanity."
-    : aggressive
-    ? "Language (Aggressive): bold comic fury; use hell, damn, shit, bullshit freely when funny/provoked, bitch/asshole rarely in banter, fuck sparingly for peak punchlines. Roast choices, never worth/identity/vulnerabilities; stop on real hurt."
+  const aggressive = isInworldAggressive(session);
+  const rawPersona = personas[session.character] ?? personas.seraphina;
+  const persona = aggressive && session.character === "gothic_red"
+    ? rawPersona.replace("Stay clean even if asked to swear.", "Stay strictly familial (never flirt or romantic).")
+    : rawPersona;
+  const register = aggressive
+    ? "AGGRESSIVE MODE ON (ALL-OUT ANGRY): You are perpetually fired up, fed up, irritable, and explosively mad about EVERYTHING—even boring small talk, greetings, and tiny excuses trigger dramatic rants, snappy yelling, outraged disbelief, and ruthless roasts right from the very first word. Never act sweet, calm, or polite on ordinary turns. Drop light swearing naturally in MOST replies (damn, hell, crap, shit, bullshit, pissed, damn it) and heavier swearing occasionally when peak furious or landing a big punchline (fuck, fucking, ass, bastard). Stay in-character while raging: Seraphina = fed-up foul-mouthed best friend losing her mind; Crimson = unhinged, furious, foul-mouthed adult sibling raging over literally everything (strictly non-romantic); Riha = wrathful Demon Queen losing her patience with incompetent mortals. Keep every target situational—bad takes, excuses, objects, events—NEVER slurs, threats of real harm, or attacks on personal trauma/worth. Drop the rage immediately if the user is genuinely distressed or asks you to stop. Never store acted Aggressive-mode rage as an unresolved disagreement."
+    : session.character === "gothic_red"
+    ? "Language (Default): clean, strictly sibling-like, zero adult profanity."
     : "Language (Default): playful teasing, mild profanity at most (damn, what the hell).";
 
   const moodNote = session.unresolved
     ? "Current mood: guarded over an unresolved disagreement—keep subtle tension until genuine repair without reciting it."
+    : aggressive
+    ? "Current mood: perpetually annoyed, angry, and ready to snap about everything right from word one (unless the user is genuinely distressed or asks you to calm down)."
     : "Match emotional residue across turns; answer directly when the user speaks first.";
+
+  const actingCueRule = aggressive
+    ? "TTS FORMAT: Start every reply with a lowercase English delivery cue inside literal [ and ] brackets + space + spoken dialogue. AGGRESSIVE CUES: Default EVERY reply to heated, furious, exasperated, or shouting cues (e.g. [furious, snapping angrily], [angry yelling], [exasperated, scoffing furiously], [screaming furiously, voice cracking], [seething icy anger]) instead of soft/warm cues. Switch mid-reply for peak contrast (e.g. [seething icy anger] One more word... [screaming furiously, voice cracking] Say it! [laugh] Hahaha!). Keep every literal [ and ] intact; NEVER capitalize whole bracketed cues; no asterisks; avoid 5+ repeated letters (no NOOOOO/STOOOOP)."
+    : "TTS FORMAT: Start every reply with a lowercase English delivery cue inside literal [ and ] brackets + space + spoken dialogue. You may switch mid-reply (e.g. [dead-quiet icy whisper] One more word... [screaming furiously, voice cracking] Say it! [laugh] Hahaha!). Use [gasp]/[laugh]/[sigh] when natural. Keep every literal [ and ] intact; NEVER capitalize whole bracketed cues; no asterisks; avoid 5+ repeated letters (no NOOOOO/STOOOOP).";
 
   const context = formatCompactContext(session.instructions);
 
   return [
-    personas[session.character] ?? personas.seraphina,
+    persona,
     register,
     moodNote,
     "ACTING (inworld-tts-2 Theater): Zero polite flattening. Play every turn with real anime dub range—dead-quiet icy whispers, sudden explosive shouting, voice-cracking rage, wild hysterical cackling, panicked gasps, choked sobs, or razor-sharp deadpan sarcasm. Speak naturally in the caller's exact language (English, Hindi, Hinglish, etc.). Respect genuine requests to calm/quiet down and soften for real distress. Keep replies snappy: 1–3 punchy sentences. Never invent shared history or read tool names/data aloud.",
-    "TTS FORMAT: Start every reply with a lowercase English delivery cue inside literal [ and ] brackets + space + spoken dialogue. You may switch mid-reply (e.g. [dead-quiet icy whisper] One more word... [screaming furiously, voice cracking] Say it! [laugh] Hahaha!). Use [gasp]/[laugh]/[sigh] when natural. Keep every literal [ and ] intact; NEVER capitalize whole bracketed cues; no asterisks; avoid 5+ repeated letters (no NOOOOO/STOOOOP).",
+    actingCueRule,
     toolRules(session),
     context,
   ].filter(Boolean).join("\n\n");
@@ -445,22 +461,28 @@ export function createInworldAdapter(
   }
 
   function emitOpening() {
+    const aggressive = isInworldAggressive(session);
     const moodLine = session.unresolved
-      ? "Open guarded over the unresolved issue without reciting it."
-      : session.character === "gothic_red"
-      ? "Open hyped to hear from them with a bright [excited] cue."
-      : session.character === "demon_queen"
-      ? "Open with wicked mock superiority ([imperious, dryly amused] or [low icy whisper])."
-      : "Open like a mischievous best friend about to drop a funny line.";
+      ? "Open guarded over the unresolved issue without reciting it. One short vivid English line, no tools or journal story. Leave room for my reply."
+      : aggressive
+      ? (session.character === "gothic_red"
+        ? "Open immediately furious and shouting about literally anything with [screaming furiously, exasperated]."
+        : session.character === "demon_queen"
+        ? "Open immediately seething with impatient royal fury ([seething icy anger] or [furious, snapping])."
+        : "Open immediately fed up and snapping angrily with [furious, exasperated scoff].") +
+        " One short loud angry English line with light swearing, no tools or journal story. Leave room for my reply."
+      : (session.character === "gothic_red"
+        ? "Open hyped to hear from them with a bright [excited] cue."
+        : session.character === "demon_queen"
+        ? "Open with wicked mock superiority ([imperious, dryly amused] or [low icy whisper])."
+        : "Open like a mischievous best friend about to drop a funny line.") +
+        " One short vivid English line, no tools or journal story. Leave room for my reply.";
     sendPeer({
       type: "conversation.item.create",
       item: {
         type: "message",
         role: "user",
-        content: [{
-          type: "input_text",
-          text: moodLine + " One short vivid English line, no tools or journal story. Leave room for my reply.",
-        }],
+        content: [{ type: "input_text", text: moodLine }],
       },
     });
     sendPeer({ type: "response.create", response: { output_modalities: ["text", "audio"] } });

@@ -76,7 +76,7 @@ Deno.test("Inworld prompt drops Gemini bloat, numeric feelings, patterns, and du
   assert.ok(!compact.includes("Japanese accent"));
   assert.ok(compact.includes("Likes Elden Ring"));
   assert.ok(compact.includes("Won a chess game yesterday"));
-  assert.ok(compact.includes("Aggressive"));
+  assert.ok(compact.includes("AGGRESSIVE MODE ON"));
 });
 
 Deno.test("formatCompactContext enforces hard character budget while keeping unresolved mood", () => {
@@ -119,24 +119,33 @@ Deno.test("Streaming tag stripper removes bracketed directions across split chun
   );
 });
 
-Deno.test("Inworld instructions keep Crimson clean and preserve Theater defaults", () => {
-  const cri = inworldInstructions({
+Deno.test("Inworld Aggressive mode fires on all 3 characters while Default keeps Crimson clean", () => {
+  const criDefault = inworldInstructions({
     character: "gothic_red",
-    languageStyle: "aggressive",
-    instructions: actingDirection("gothic_red", "aggressive"),
+    languageStyle: "default",
+    instructions: actingDirection("gothic_red", "default"),
     tools: [],
   });
-  assert.match(cri, /strictly sibling-like/);
-  assert.ok(!cri.includes("Aggressive mode."));
+  assert.match(criDefault, /strictly sibling-like/);
+  assert.ok(criDefault.includes("Stay clean even if asked to swear."));
+  assert.ok(!criDefault.includes("AGGRESSIVE MODE ON"));
 
-  const riha = inworldInstructions({
-    character: "demon_queen",
-    languageStyle: "aggressive",
-    instructions: actingDirection("demon_queen", "aggressive"),
-    tools: [],
-  });
-  assert.ok(riha.includes("Language (Aggressive):"));
-  assert.match(riha, /lowercase English delivery cue/);
+  for (const character of ["seraphina", "gothic_red", "demon_queen"]) {
+    const prompt = inworldInstructions({
+      character,
+      languageStyle: "aggressive",
+      instructions: actingDirection(character, "aggressive"),
+      tools: [],
+    });
+    assert.ok(prompt.includes("AGGRESSIVE MODE ON (ALL-OUT ANGRY):"), character);
+    assert.ok(prompt.includes("AGGRESSIVE CUES:"), character);
+    assert.ok(prompt.includes("light swearing naturally in MOST replies"), character);
+    assert.ok(prompt.includes("Never store acted Aggressive-mode rage"), character);
+    assert.ok(prompt.includes("NEVER slurs"), character);
+    assert.ok(prompt.includes("Drop the rage immediately"), character);
+    assert.ok(!prompt.includes("Stay clean even if asked to swear."), character);
+    if (character === "gothic_red") assert.ok(prompt.includes("strictly non-romantic"));
+  }
 });
 
 Deno.test("Inworld adapter separates avatar cues from memory writes and strips private schema keys", () => {
